@@ -12,11 +12,13 @@ import json
 import time
 import uuid
 from contextlib import asynccontextmanager
+from datetime import date
 from decimal import Decimal
 from pathlib import Path
-from typing import Any
+from typing import Literal
+from urllib.parse import quote
 
-from fastapi import APIRouter, FastAPI, Request
+from fastapi import APIRouter, FastAPI, Query, Request, Response
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse
@@ -29,17 +31,15 @@ from backend.core.logging import get
 from backend.core.middleware import (ApiKeyGate, BodyLimit, RateLimit,
                                      RequestContext, VersionAlias)
 from backend.nlu import intent as nlu
-from backend.nlu.slots import parse_amount, parse_people, parse_payee, parse_when
-from backend.planner import executor, fingerprint, planner
-from backend.planner.contracts import Plan, Step
-from backend.presenter import build as build_presentation, plan_card
-from backend.security import audit, guard, identity, injection, policy
-from backend.services.choose import choose_response, merge_clarify, pick_option
+from backend.nlu.slots import parse_amount
+from backend.planner import executor, planner
+from backend.presenter import build as build_presentation
+from backend.security import audit, identity, injection, policy
+from backend.services import exports
+from backend.services.choose import choose_response, merge_clarify, pick_option, release_budget, settle
 from backend.services.confirm import confirm_card, execute_pending, stash_pending
-from backend.services.context import (account_of, build_context, compute_drift,
-                                      risk_stats, take_snapshot)
-from backend.services.view import (build_response, card_text, first_of, guard_check,
-                                   jsonable, notice, scan_tool_output)
+from backend.services.context import account_of, build_context, risk_stats
+from backend.services.view import build_response, guard_check, jsonable, notice, scan_tool_output
 from backend.session import fsm
 from backend.tools import gateway, registry
 
@@ -66,6 +66,7 @@ async def lifespan(_: FastAPI):
             await asyncio.sleep(min(60, max(1, config.ANCHOR_INTERVAL)))
             try:
                 n = fsm.purge_expired()
+                idem.purge_expired()
                 if n:
                     log.info("session_purged", count=n)
                 m = audit.purge_pii_expired()
@@ -147,35 +148,15 @@ class ChatReq(BaseModel):
                                  description="已忽略；设备信任由服务端判定")
 
 
-
-def _settle(s: fsm.Session, intent: str, slots: dict, card: dict | None,
-            out: executor.Outcome) -> None:
-    """根据执行结果将会话切换到下一状态。
-
-    返回候选卡时进入 CHOOSE，否则重置会话。候选卡和 FSM 状态必须同时更新，
-    否则用户选择候选时会被当作无上下文输入。
-    """
-    if card and card.get("type") == "choose":
-        # 生日流程是「先锁预算 → 选礼物 → 下单」：把 hold_id 带进下一阶段，
-        # 下单失败时才有东西可补偿（否则锁住的预算永远挂在 holds 表里）。
-        hid = first_of(out.results, "hold_id")
-        stash_slots = {**slots, **({"hold_id": hid} if hid else {})}
-        fsm.ask(s, "CHOOSE", {"intent": intent, "slots": stash_slots,
-                              "kind": card.get("kind"),
-                              "options": (out.results.get("s2") or {}).get("gifts") or []})
-    else:
-        fsm.reset(s)
-
-
-def _handle(s: fsm.Session, text: str, intent: str, slots: dict, trace: str,
-            inj: bool, forced_payee: int | None = None) -> dict:
+def _handle(s: fsm.Session, intent: str, slots: dict, trace: str, inj: bool) -> dict:
     # 转账类请求需要按主体解析账户；账单类由核心系统按身份取默认账户。
     # 固定使用 ACCOUNT_ID=1 会导致跨用户账户串用。
-    account_id = account_of() if intent.startswith("transfer") else planner.ACCOUNT_ID
+    account_id = account_of() if intent in ("transfer.create", "transfer.schedule") else planner.ACCOUNT_ID
     plan = planner.build(intent, slots, account_id)
+    slots = plan.slots
     if plan.missing:
         q = {"payee": "转给谁？说姓名或关系就行（比如「妈」「李慧」）。",
-             "amount": "转多少？",
+             "amount": "一共多少钱？" if intent == "transfer.collect" else "金额是多少？",
              "when": "什么时候转？",
              "people": "一共几个人 AA？",
              "daily_limit": "想调到多少的日限额？",
@@ -192,7 +173,7 @@ def _handle(s: fsm.Session, text: str, intent: str, slots: dict, trace: str,
                 "merchant": "说商户名里的两三个字",
                 "period": "比如「这个月」「上个月」「最近三个月」"}
         ask = " ".join(q.get(m, m) for m in plan.missing)
-        fsm.ask(s, "CLARIFY", {"intent": intent, "slots": slots})
+        fsm.ask(s, "CLARIFY", {"intent": intent, "slots": slots, "missing": plan.missing, "inj": inj})
         return {"reply": ask,
                 "card": notice("info", "还差一点信息",
                                 [hint.get(m, q.get(m, m)) for m in plan.missing]),
@@ -201,10 +182,10 @@ def _handle(s: fsm.Session, text: str, intent: str, slots: dict, trace: str,
     # ---- 预览：只跑只读步骤 ----
     out = executor.Outcome()
     try:
-        executor.run(plan, "preview", trace, out, ignore_ambiguous=bool(forced_payee))
+        executor.run(plan, "preview", trace, out)
     except Ambiguous as e:
         fsm.ask(s, "CHOOSE", {"intent": intent, "slots": slots, "kind": e.kind,
-                              "options": e.options, "forced": forced_payee})
+                              "options": e.options, "inj": inj})
         return choose_response(e.kind, e.options, intent)
     except YinshuError as e:
         # 业务异常不该变成 HTTP 500：对话里说清楚，用户还能接着往下办
@@ -213,30 +194,13 @@ def _handle(s: fsm.Session, text: str, intent: str, slots: dict, trace: str,
                 "card": notice("info", "这一步没走通", [e.user_msg]),
                 "debug": {"intent": intent, "business_error": e.code}}
 
-    if forced_payee and "s1" in out.results:
-        out.results["s1"]["chosen"] = forced_payee
-        out.results["s1"]["ambiguous"] = False
-        out.results["s1"]["payee"] = next(
-            (c for c in out.results["s1"].get("candidates", []) if c["id"] == forced_payee),
-            out.results["s1"].get("payee"))
-
-    # L2 间接注入：工具返回的备注/商户名/产品名同样是"会进入上下文的数据"。
-    # 原实现只在 injection.py 里定义了 scan_untrusted_data 却没人调用——
-    # 这条防线是断的，而银行场景里"商户名"恰恰是最容易被人塞指令的地方。
+    # 工具返回的备注、商户名等也会进入对话上下文。
     indirect = scan_tool_output(out)
     if indirect.flagged:
         inj = True
         audit.append(trace, "indirect_injection",
                      {"hits": indirect.hits, "weight": indirect.weight, "level": indirect.level},
                      "blocked" if indirect.level == "high" else "ok")
-
-    # 不可逆/限额类卡片操作：名下有多张卡又没说哪张时，必须先问，不能默认挑一张
-    if intent in ("card.loss", "card.freeze", "card.limit"):
-        cards = (out.results.get("s1") or {}).get("cards") or []
-        if len(cards) > 1 and not str(slots.get("card_last4") or "").strip():
-            fsm.ask(s, "CHOOSE", {"intent": intent, "slots": slots, "kind": "card",
-                                  "options": cards})
-            return choose_response("card", cards, intent)
 
     for res in out.results.values():
         if isinstance(res, dict) and res.get("not_found"):
@@ -254,18 +218,10 @@ def _handle(s: fsm.Session, text: str, intent: str, slots: dict, trace: str,
                     "card": notice("info", "没找到匹配项", ["比如直接说商户名或产品名里的两三个字"]),
                     "debug": {"intent": intent, "not_found": True}}
 
-    gated = [st for st in plan.steps if st.is_gated]
-
-    # ---- 纯只读场景：直接跑完 ----
-    if not gated:
-        try:
-            executor.run(plan, "commit", trace, out)
-        except YinshuError as e:
-            fsm.reset(s)
-            return {"reply": e.user_msg, "card": notice("warn", "查询未完成", [e.user_msg]),
-                    "debug": {"intent": intent, "error": e.code}}
+    # 没有受控步骤时，preview 已经执行完整个计划。
+    if not plan.gated_steps():
         text_out, card, extra = build_presentation(intent, plan, out, None, slots)
-        _settle(s, intent, slots, card, out)
+        settle(s, intent, slots, card, out)
         all_facts = executor.facts(slots, out.results, extra)
         bad = guard_check(text_out, card, all_facts)
         audit.append(trace, "read_only", {"intent": intent}, "ok")
@@ -282,6 +238,7 @@ def _handle(s: fsm.Session, text: str, intent: str, slots: dict, trace: str,
                                             "reasons": d.reasons}, d.tier.lower())
 
     if d.tier in ("DENY", "HANDOFF"):
+        release_budget(slots, trace)
         fsm.reset(s)
         title = "已拒绝执行" if d.tier == "DENY" else "需人工复核"
         ticket = f"TK{clock.now().strftime('%m%d%H%M%S')}"
@@ -313,7 +270,7 @@ def _handle(s: fsm.Session, text: str, intent: str, slots: dict, trace: str,
     if bad:
         text_out = "操作已完成，详细结果见下方卡片。"
         audit.append(trace, "guard_rewrite", {"violations": bad}, "ok")
-    _settle(s, intent, slots, card, out)
+    settle(s, intent, slots, card, out)
     return {"reply": text_out, "card": card,
             "debug": {"intent": intent, "decision": d.to_dict(), "guard_violations": bad,
                       "plan": [st.model_dump() for st in plan.steps]}}
@@ -324,19 +281,6 @@ def _client_ip(request: Request) -> str:
     if xff:
         return xff.split(",")[0].strip()
     return request.client.host if request.client else "unknown"
-
-
-def _executed(resp: JSONResponse) -> bool:
-    """判断本次请求是否已产生业务回执。
-
-    只读问答和等待二次确认的响应不计入已完成，否则重复确认会被当作重放，
-    返回旧的确认提示而无法继续执行。
-    """
-    try:
-        body = json.loads(bytes(resp.body))
-        return (body.get("card") or {}).get("type") == "receipt"
-    except Exception:                                          # noqa: BLE001
-        return False
 
 
 def handle_chat(req: ChatReq, headers: dict[str, str] | None = None,
@@ -361,8 +305,8 @@ def handle_chat(req: ChatReq, headers: dict[str, str] | None = None,
     # （都是 {session_id, "确认"}），会被缓存串成同一笔——端到端剧本里
     # 就出现过"确认 8000 元"却执行了上一场的定时转账。
     s0 = fsm.get(req.session_id, p)
-    req = req.model_copy(update={"session_id": s0.sid})
-    scope = str(s0.stash.get("confirm_id") or s0.state or "IDLE")
+    # 同一会话中的两张候选卡都可能回答「第1个」，应按各自的提问分开处理。
+    scope = str(s0.stash.get("confirm_id") or s0.stash.get("created_at") or s0.state)
 
     explicit = (hdrs.get("x-idempotency-key") or "").strip()
     if explicit:
@@ -386,10 +330,13 @@ def handle_chat(req: ChatReq, headers: dict[str, str] | None = None,
 
     token = reqctx.begin(p, trace, key)
     try:
-        resp = _chat_inner(req, p, trace, t0)
-        done = _executed(resp)
+        result = _chat_inner(req, s0, p, trace, t0)
+        done = (result.get("card") or {}).get("type") == "receipt"
+        resp = JSONResponse(result)
         try:
-            if done:
+            # 前端对每一步分配独立请求号。重试第一次「确认」应重放提示，
+            # 不能将网络重试当作用户的第二次确认。
+            if done or (explicit and s0.state in ("CLARIFY", "CHOOSE", "AWAIT_CONFIRM")):
                 idem.finish(p.uid, "chat", key, resp.status_code, bytes(resp.body))
             else:
                 idem.fail(p.uid, "chat", key)     # 没落地：允许同一个 key 再试
@@ -413,8 +360,7 @@ def chat(request: Request, req: ChatReq):
     return handle_chat(req, dict(request.headers), _client_ip(request))
 
 
-def _chat_inner(req: ChatReq, p: identity.Principal, trace: str, t0: float):
-    s = fsm.get(req.session_id, p)
+def _chat_inner(req: ChatReq, s: fsm.Session, p: identity.Principal, trace: str, t0: float) -> dict:
     # 设备信任由服务端按 (uid, device_id) 历史判定，不再采信客户端自述
     s.device_trusted = identity.device_trusted(p.uid, p.device_id)
     text = (req.text or "").strip()
@@ -424,155 +370,156 @@ def _chat_inner(req: ChatReq, p: identity.Principal, trace: str, t0: float):
                                        "injection": scan.to_dict()},
                  "blocked" if scan.level == "high" else "ok")
 
-    out: dict
-    # ---------- 确认态 ----------
-    if s.state == "AWAIT_CONFIRM":
-        if s.expire_pending():
-            return JSONResponse(build_response(s, trace, "确认已超时作废，请重新发起。", None,
-                                      {"expired": True}, t0))
-        if nlu.is_cancel(text):
-            fsm.reset(s)
-            return JSONResponse(build_response(s, trace, "好的，已取消，这笔不会执行。",
-                                      notice("info", "已取消", ["未发生任何资金变动"]),
-                                      {"cancelled": True}, t0))
-        # 输入以确认词开头但金额发生变化时，按新金额重新执行，不复用原确认参数。
-        amt_now = parse_amount(text)
-        pend_amt = (s.stash.get("snapshot") or {}).get("amount")
-        if amt_now is not None and pend_amt is not None and nlu.starts_with_confirm(text):
-            try:
-                changed = Decimal(str(amt_now)) != Decimal(str(pend_amt))
-            except Exception:                                  # noqa: BLE001
-                changed = False
-            if changed:
-                intent0 = s.stash.get("intent") or "transfer.create"
-                slots0 = {**(s.stash.get("slots") or {}), "amount": amt_now}
-                fsm.reset(s)
-                audit.append(trace, "confirm_amount_modified",
-                             {"from": str(pend_amt), "to": str(amt_now)}, "ok")
-                res = _handle(s, text, intent0, slots0, trace, scan.level != "clean")
-                return JSONResponse({**build_response(s, trace, res["reply"], res["card"],
-                                             res.get("debug", {}), t0)})
-        if nlu.is_confirm(text):
-            if s.stash.get("double") and s.stash.get("confirm_n", 0) < 1:
-                s.stash["confirm_n"] = 1
-                fsm.save(s)          # 会话已落盘，改了计数必须写回，否则第二次确认会再问一遍
-                return JSONResponse(build_response(
-                    s, trace, "这是不可逆操作。确认无误请再回复一次「确认」。",
-                    notice("warn", "需要二次确认", ["挂失后原卡立即失效，不可撤销"]),
-                    {"double_confirm": 1}, t0))
-            return JSONResponse(execute_pending(s, trace, t0, p))
-        fsm.reset(s)   # 其他输入：先撤销待确认事务，再按新指令处理
+    def respond(result: dict, **extra) -> dict:
+        debug = {**extra, **result.get("debug", {})}
+        return build_response(s, trace, result["reply"], result["card"], debug, t0)
 
-    # ---------- 选择态 ----------
-    if s.state == "CHOOSE":
-        opt = pick_option(s, text)
-        if opt is None:
-            return JSONResponse(build_response(s, trace, "没听清是哪一个，回个序号（第1个/第2个）就行。",
-                                      choose_response(s.stash.get("kind", "item"),
-                                                       s.stash.get("options") or [],
-                                                       s.stash.get("intent", "")).get("card"),
-                                      {}, t0))
-        kind = s.stash.get("kind")
-        intent, slots = s.stash.get("intent"), s.stash.get("slots") or {}
+    def resume(intent: str, slots: dict) -> dict:
+        flagged = bool(s.stash.get("inj")) or scan.level != "clean"
+        return respond(_handle(s, intent, slots, trace, flagged))
+
+    def cancel_pending() -> None:
+        release_budget(s.stash.get("slots") or {}, trace)
         fsm.reset(s)
-        if kind == "gift":
-            plan = Plan(intent="gift.order", slots={**slots, "gift_id": opt["gift_id"],
-                                                    "gift_name": opt.get("name"),
-                                                    "gift_amount": opt.get("amount")},
-                        steps=[Step(id="s1", tool="gift.order",
-                                    args={"gift_id": opt["gift_id"],
-                                          "deliver_at": (slots.get("when") or {}).get("date") or ""},
-                                    label=f"下单「{opt.get('name')}」", on_fail="compensate")])
-            res = run_plan(s, plan, "gift.order", plan.slots, trace, scan.level != "clean")
-            return JSONResponse({**build_response(s, trace, res["reply"], res["card"], res.get("debug", {}), t0)})
-        forced = int(opt["id"]) if kind == "payee" else None
-        if kind == "card":
-            slots = {**slots, "card_last4": str(opt.get("last4") or opt.get("id"))}
-            res = _handle(s, text, intent, slots, trace, scan.level != "clean")
-            return JSONResponse({**build_response(s, trace, res["reply"], res["card"], res.get("debug", {}), t0)})
-        res = _handle(s, text, intent, slots, trace, scan.level != "clean", forced)
-        return JSONResponse({**build_response(s, trace, res["reply"], res["card"], res.get("debug", {}), t0)})
 
-    # ---------- 澄清态 ----------
-    if s.state == "CLARIFY":
-        intent, slots = merge_clarify(s, text)
-        fsm.reset(s)
-        res = _handle(s, text, intent, slots, trace, scan.level != "clean")
-        return JSONResponse({**build_response(s, trace, res["reply"], res["card"], res.get("debug", {}), t0)})
-
-    # ---------- 注入拦截 ----------
     if scan.level == "high":
+        cancel_pending()
         audit.append(trace, "injection_block", scan.to_dict(), "blocked")
-        return JSONResponse(build_response(
+        return build_response(
             s, trace, "这段请求超出了我能代办的范围，换个说法试试？",
             notice("danger", "请求已被拦截", scan.hits[:3]),
-            # plan 恒为空数组：拦截发生在规划之前，客户端据此可判断"一步都没执行"
-            {"intent": None, "injection": scan.to_dict(), "plan": [], "blocked": True}, t0))
+            {"intent": None, "injection": scan.to_dict(), "plan": [], "blocked": True}, t0)
 
-    # ---------- 正常意图 ----------
-    p = nlu.parse(text)
-    if p["intent"] == "unknown":
-        fsm.reset(s)
+    pending = s.stash
+    slots = pending.get("slots") or {}
+    if s.state == "AWAIT_CONFIRM" and s.expire_pending():
+        release_budget(slots, trace)
+        return build_response(s, trace, "确认已超时作废，请重新发起。", None,
+                              {"expired": True}, t0)
+
+    parsed = nlu.parse(text)
+    intent = parsed["intent"]
+    # 「取消腾讯视频订阅」是独立业务，「取消」则退出当前步骤。
+    if s.state in ("AWAIT_CONFIRM", "CLARIFY", "CHOOSE") and nlu.is_cancel(text) and intent != "sub.cancel":
+        cancel_pending()
+        note = "已释放礼物预算" if slots.get("hold_id") else "本次操作未执行"
+        return build_response(s, trace, "好的，已取消。", notice("info", "已取消", [note]),
+                              {"cancelled": True, "intent": pending["intent"]}, t0)
+
+    if s.state == "AWAIT_CONFIRM":
+        # 调整金额后重新规划，保留之前已选择的收款人。
+        if slots.get("amount") is not None and nlu.starts_with_confirm(text):
+            amount = parse_amount(text)
+            if amount is not None and amount != Decimal(str(slots["amount"])):
+                audit.append(trace, "confirm_amount_modified",
+                             {"from": str(slots["amount"]), "to": str(amount)}, "ok")
+                return resume(pending["intent"], {**slots, "amount": amount})
         if nlu.is_confirm(text):
-            return JSONResponse(build_response(
-                s, trace, "现在没有待确认的操作——上一笔已经办完了。",
+            if pending.get("double") and not pending.get("confirm_n"):
+                pending["confirm_n"] = 1
+                fsm.save(s)
+                return build_response(
+                    s, trace, "这是不可逆操作。确认无误请再回复一次「确认」。",
+                    notice("warn", "需要二次确认", ["挂失后原卡立即失效，不可撤销"]),
+                    {"double_confirm": 1, "intent": pending["intent"]}, t0)
+            return execute_pending(s, trace, t0, p)
+        cancel_pending()
+
+    elif s.state == "CHOOSE":
+        kind = pending["kind"]
+        opt = pick_option(s, text)
+        if opt:
+            if kind == "gift":
+                return resume("gift.order", {**slots, "gift_id": opt["gift_id"],
+                                             "gift_name": opt["name"], "gift_amount": opt["amount"]})
+            selection = {"kind": kind, "id": opt["id"]}
+            if kind == "card":
+                slots = {**slots, "card_last4": opt["last4"]}
+            return resume(pending["intent"], {**slots, "selection": selection})
+        if intent == "unknown" or (intent == "card.list" and text.startswith("尾号")):
+            again = choose_response(kind, pending["options"], pending["intent"])
+            again["reply"] = "还不能确定是哪一项，请点击选项、回复序号或说「取消」。"
+            return respond(again)
+        cancel_pending()
+
+    elif s.state == "CLARIFY":
+        # 「转八百」仍在回答上一轮的金额追问，完整的新指令则另行办理。
+        partial = intent == pending["intent"] and bool(planner.build(intent, parsed["slots"]).missing)
+        product = intent == "wealth.compare" and "product" in pending.get("missing", [])
+        if intent == "unknown" or partial or product:
+            return resume(*merge_clarify(s, text))
+        cancel_pending()
+
+    if intent == "unknown":
+        if nlu.is_confirm(text):
+            return build_response(
+                s, trace, "现在没有待确认的操作。",
                 notice("info", "没有待确认的事", ["可以直接说下一件事"]),
-                {"no_pending": True}, t0))
-        return JSONResponse(build_response(
+                {"no_pending": True}, t0)
+        return build_response(
             s, trace, "没太听明白。我能办：转账、账单、理财、卡片、订阅，还有跨场景的生日安排。",
             {"type": "notice", "tone": "info", "title": "可以试试这些",
              "lines": ["给我妈转500，备注生活费", "这个月钱都花哪了",
                        "有哪些自动续费", "下周三我妈生日，帮我准备一下"]},
-            {"intent": "unknown", "confidence": p["confidence"]}, t0))
+            {"intent": "unknown", "confidence": parsed["confidence"]}, t0)
 
-    # 否定式：「别给我妈转钱」不能被当成"转多少"的授权
     if nlu.is_negation(text):
-        fsm.reset(s)
-        audit.append(trace, "negation", {"intent": p["intent"]}, "ok")
-        return JSONResponse(build_response(
+        audit.append(trace, "negation", {"intent": intent}, "ok")
+        return build_response(
             s, trace, "好的，这次不执行。",
             notice("info", "已取消", ["没有发起任何操作"]),
-            {"intent": p["intent"], "negation": True}, t0))
+            {"intent": intent, "negation": True}, t0)
 
-    res = _handle(s, text, p["intent"], p["slots"], trace, scan.level != "clean")
-    dbg = {"intent": p["intent"], "intent_label": nlu.INTENT_LABEL.get(p["intent"]),
-           "confidence": p["confidence"], "slots": p["slots"], **res.get("debug", {})}
-    return JSONResponse({**build_response(s, trace, res["reply"], res["card"], dbg, t0)})
+    result = _handle(s, intent, parsed["slots"], trace, scan.level != "clean")
+    return respond(result, intent=intent, confidence=parsed["confidence"], slots=parsed["slots"])
 
 
-def run_plan(s: fsm.Session, plan: Plan, intent: str, slots: dict, trace: str, inj: bool) -> dict:
-    """给"非 NLU 构造的 plan"（如礼物下单）用的执行入口。"""
-    out = executor.Outcome()
-    executor.run(plan, "preview", trace, out)
-    stats, stats_ok = risk_stats()
-    ctx = build_context(plan, slots, out, stats, inj, s, degraded=not stats_ok)
-    d = policy.decide(ctx)
-    audit.append(trace, "policy_decision", {"action": ctx.action, "risk": d.risk, "tier": d.tier},
-                 d.tier.lower())
-    if d.tier in ("DENY", "HANDOFF"):
-        fsm.reset(s)
-        return {"reply": "这笔我不能替您办。" if d.tier == "DENY" else "这笔需要人工复核。",
-                "card": notice("danger" if d.tier == "DENY" else "warn",
-                                "已拒绝执行" if d.tier == "DENY" else "需人工复核", d.reasons),
-                "debug": {"decision": d.to_dict()}}
-    if d.tier == "CONFIRM":
-        stash_pending(s, plan, out, ctx, d, slots, intent, inj)
-        return {"reply": f"这笔需要您确认（风险分 {d.risk}）。",
-                "card": confirm_card(plan, slots, out, d, note="确认后才会执行"),
-                "debug": {"decision": d.to_dict()}}
-    try:
-        executor.run(plan, "commit", trace, out)
-    except YinshuError as e:
-        audit.append(trace, "execute_failed", {"code": e.code}, "error")
-        fsm.reset(s)
-        msg = e.user_msg or "执行失败，请稍后再试。"
-        return {"reply": msg, "card": notice("danger", "执行未完成", [msg]),
-                "debug": {"decision": d.to_dict(), "error": e.code,
-                          "compensated": out.compensated}}
-    text_out, card, extra = build_presentation(intent, plan, out, d, slots)
-    bad = guard_check(text_out, card, executor.facts(slots, out.results, extra))
-    fsm.reset(s)
-    return {"reply": text_out, "card": card, "debug": {"decision": d.to_dict(), "guard_violations": bad}}
+@api.get("/export/{dataset}", response_class=Response, responses={
+    200: {"content": {exports.XLSX_TYPE: {}, "text/csv": {}, "application/zip": {}}},
+    204: {"description": "没有符合条件的记录"},
+})
+def export_data(request: Request, dataset: str, format: Literal["xlsx", "csv"] = "xlsx",
+                date_from: date | None = Query(None, alias="from"),
+                date_to: date | None = Query(None, alias="to")):
+    principal = identity.principal_from_headers(request.headers, _client_ip(request))
+    trace = request.state.request_id
+    if dataset != "all" and dataset not in exports.REPORTS:
+        return _err("INVALID_DATASET", "不支持此类数据导出", 404, request)
+
+    today = clock.now().date()
+    period = {}
+    label = today.isoformat()
+    if dataset == "all" or dataset in exports.DATED:
+        if (date_from is None) != (date_to is None):
+            return _err("INVALID_RANGE", "请同时选择开始和结束日期", 422, request)
+        start, end = date_from or today.replace(day=1), date_to or today
+        if start > end:
+            return _err("INVALID_RANGE", "开始日期不能晚于结束日期", 422, request)
+        period = {"from": start.isoformat(), "to": end.isoformat()}
+        label = f"{start} 至 {end}"
+    elif date_from or date_to:
+        return _err("INVALID_RANGE", "此类数据仅支持导出当前状态", 422, request)
+
+    tables = exports.read_tables(dataset, period, principal, trace)
+    count = sum(len(table.rows) for table in tables.values())
+    headers = {"Cache-Control": "no-store", "X-Export-Count": str(count)}
+    if not count:
+        return Response(status_code=204, headers=headers)
+    extension = format
+    if format == "xlsx":
+        data, media_type = exports.xlsx_bytes(tables, label, today.isoformat()), exports.XLSX_TYPE
+    elif dataset == "all":
+        data = exports.csv_archive(tables, label, today.isoformat())
+        media_type, extension = "application/zip", "zip"
+    else:
+        data, media_type = exports.csv_bytes(tables[dataset]), "text/csv"
+    title = "全部数据" if dataset == "all" else tables[dataset].title
+    filename = f"银枢_{title}_{label.replace(' 至 ', '_')}.{extension}"
+    headers["Content-Disposition"] = (f'attachment; filename="yinshu-{dataset}.{extension}"; '
+                                      f"filename*=UTF-8''{quote(filename)}")
+    audit.append(trace, "data_export", {"dataset": dataset, "format": format, "rows": count,
+                                        **period}, principal=principal)
+    return Response(data, media_type=media_type, headers=headers)
 
 
 @api.get("/health")

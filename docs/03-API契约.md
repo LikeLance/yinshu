@@ -51,7 +51,9 @@
 | `X-Request-Id` | 可选 | 透传到 `trace_id` 和审计记录 |
 | `X-API-Key` | 配置 API Key 时必需 | 由 `YINSHU_API_KEYS` 配置 |
 
-未提供 `X-Idempotency-Key` 时，服务端按 `(uid, 设备, 请求体, 待确认事务)` 派生兜底键，默认窗口 10 分钟。需要跨请求的业务幂等时，应显式提供幂等键。
+每次主动发送消息时使用新的 `X-Idempotency-Key`，仅在重试同一条消息时复用。带此请求头的补充信息、候选和待确认响应也可重放。例如挂失流程的两次确认应使用不同的键，重试第一次确认仍会得到二次确认提示。
+
+未提供该请求头时，服务端按用户、设备、请求体与当前问题或待确认事务派生兜底键，默认窗口 10 分钟。连续两张候选卡均回复「第1个」时，服务端会分别处理。
 
 ## 二、对话接口
 
@@ -115,8 +117,8 @@
 | `confirm` | 待确认 | `rows`、`reasons`、`risk`、`tier`、`need_double` |
 | `plan` | 计划预览 | `steps` |
 | `choose` | 候选选择 | `kind`、`options[{id,label,sub}]` |
-| `bill` | 账单结构 | `total`、`count`、`categories`、`top`、`mom` |
-| `anomaly` | 异常清单 | `items[{ts,merchant,amount,rule}]` |
+| `bill` | 账单结构 | `period`、`total`、`count`、`categories`、`top`、`mom` |
+| `anomaly` | 异常清单 | `period`、`items[{ts,merchant,amount,rule}]` |
 | `wealth` | 理财对比 | `products[{name,annual_rate,risk,min_amount}]` |
 | `subs` | 订阅清单 | `annual_total`、`items` |
 | `cards` | 卡片列表 | `items[{last4,brand,limit,status}]` |
@@ -131,17 +133,49 @@
 POST /chat {"text":"帮我转8000"}
   → state=CLARIFY，提示补充收款人
 
-POST /chat {"session_id":S,"text":"给我妈"}
-  → state=AWAIT_CONFIRM，返回确认卡
+POST /chat {"session_id":S,"text":"李慧"}
+  → state=CHOOSE，返回同名候选
+
+POST /chat {"session_id":S,"text":"同事"}
+  → state=AWAIT_CONFIRM，确认卡列出收款人尾号 8842 和金额 8000.00 元
 
 POST /chat {"session_id":S,"text":"确认"}
   → state=IDLE，返回回执
-
-POST /chat {"session_id":S,"text":"取消"}
-  → 撤销待确认事务，不产生资金变动
 ```
 
-## 三、运维与调试接口
+在补充信息、选择候选或确认阶段，可发送「取消」结束当前业务。已出回执的交易无法通过该指令撤销。候选可按序号选择，收款人也可按唯一匹配的关系或尾号选择。确认复核会重新查询并定位所选对象。
+
+## 三、数据导出
+
+### `GET /api/v1/export/{dataset}`
+
+接口使用与对话相同的请求身份。服务端通过只读工具查询当前用户数据，无需会话标识，不会推进对话。在网页输入「导出上月账单」会打开选项面板，其他客户端可直接请求下载接口。
+
+| `dataset` | 文件内容 | 时间范围 |
+|---|---|---|
+| `bills` | 默认账户的收支明细，退款单列，Excel 有支出时附分类表 | 交易日期 |
+| `anomalies` | 默认账户的异常交易、规则与原因 | 交易日期 |
+| `transfers` | 即时和定时转账、凭据、状态和备注 | 创建日期 |
+| `subscriptions` | 当前生效的订阅、周期、扣款及年化成本 | 当前状态 |
+| `accounts` | 各账户类型、尾号和余额 | 当前状态 |
+| `cards` | 卡种、尾号、限额和状态 | 当前状态 |
+| `holdings` | 持有金额大于零的理财产品及业绩比较基准 | 当前状态 |
+| `all` | 七类数据，按类型分表或分文件 | 只给前三类应用日期范围 |
+
+`format` 可选 `xlsx`（默认）或 `csv`。日期参数 `from` 和 `to` 使用 `YYYY-MM-DD`，同时传入，含起止两天。省略时取本月第一天至今天。当前状态类单独导出时不传日期。可直接使用 `bill` 和 `anomaly` 卡片的 `period.from` 和 `period.to`。
+
+```http
+GET /api/v1/export/bills?from=2026-11-01&to=2026-11-30&format=xlsx
+GET /api/v1/export/accounts?format=csv
+GET /api/v1/export/all?format=csv
+```
+
+- **200** 直接返回 Excel 或带 UTF-8 BOM 的 CSV。`all` 配合 `format=csv` 时返回 ZIP。工作簿和压缩包会保留没有记录的类别及其表头。
+- `Content-Disposition` 的 `filename*` 提供 UTF-8 文件名。`X-Export-Count` 是各类明细行数之和，不含分类汇总。`Cache-Control` 为 `no-store`。
+- **204** 表示没有可下载的记录。**404** 表示类型不存在。**422** 表示格式无效、日期不完整、起止日期颠倒或该类型不接受日期。
+- 导出成功后记录 `data_export`，包含类型、格式、日期范围和记录条数，审计载荷不含明细。
+
+## 四、运维与调试接口
 
 | 方法 | 路径 | 说明 |
 |---|---|---|
@@ -167,7 +201,7 @@ POST /chat {"session_id":S,"text":"取消"}
 | `yinshu_rejected_total` | counter | `reason` |
 | `yinshu_uptime_seconds` | gauge | — |
 
-## 四、业务错误码
+## 五、业务错误码
 
 业务错误通常以对话文本或 `notice` 卡片返回。
 
@@ -183,7 +217,7 @@ POST /chat {"session_id":S,"text":"取消"}
 | `POLICY_HANDOFF` | 需要人工复核 | 需人工介入，工单号为 TK… |
 | `INJECTION_BLOCKED` | 注入拦截 | 该请求超出可代办范围 |
 
-## 五、版本策略
+## 六、版本策略
 
 - `v1` 内只做向后兼容变更，新增字段或卡片类型；
 - 破坏性变更使用新版本路径；

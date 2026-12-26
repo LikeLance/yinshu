@@ -8,16 +8,18 @@
 """
 from __future__ import annotations
 
-import json
+import os
 import sys
+import uuid
 
 import httpx
 
-BASE = "http://127.0.0.1:8000"
+BASE = f"http://127.0.0.1:{os.getenv('YINSHU_PORT', '8000')}"
+BANK = f"http://127.0.0.1:{os.getenv('YINSHU_BANK_PORT', '8010')}"
 
 SCRIPT = [
     ("1. 常转小额：AUTO 直出回执（不打扰用户）", ["给我妈转500，备注生活费"]),
-    ("2. 同名收款人：先消歧，再执行", ["给李慧转2000", "第一个"]),
+    ("2. 同名收款人：选择同事，再确认", ["给李慧转8000", "第二个", "确认"]),
     ("3. 定时 + AA：复合指令", ["每月1号给房东转2500", "确认", "这顿380我们4个人AA"]),
     ("4. 账单分析：结构 + 环比", ["这个月钱都花哪了"]),
     ("5. 异常识别：规则判定，模型只解释", ["最近有奇怪的消费吗"]),
@@ -34,8 +36,9 @@ SCRIPT = [
 FAST = [0, 3, 4, 5, 9, 10]
 
 
-def post(text: str, sid: str | None) -> dict:
-    r = httpx.post(f"{BASE}/api/chat", json={"session_id": sid, "text": text}, timeout=30, trust_env=False)
+def post(client: httpx.Client, text: str, sid: str | None) -> dict:
+    r = client.post("/api/chat", json={"session_id": sid, "text": text},
+                    headers={"X-Idempotency-Key": uuid.uuid4().hex})
     r.raise_for_status()
     return r.json()
 
@@ -75,33 +78,42 @@ def show(d: dict) -> None:
 
 
 def main() -> int:
+    with httpx.Client(base_url=BASE, timeout=30, trust_env=False) as client:
+        return run(client)
+
+
+def run(client: httpx.Client) -> int:
     fast = "--fast" in sys.argv
     if "--reset" in sys.argv:
         try:
-            httpx.post("http://127.0.0.1:8010/v1/admin/reset", timeout=20, trust_env=False).raise_for_status()
+            client.post(f"{BANK}/v1/admin/reset").raise_for_status()
             print("[demo] 已重置演示数据")
         except Exception as e:                                    # noqa: BLE001
             print(f"[demo] 重置失败，请检查 Mock 核心系统：{e}")
             return 1
     idx = FAST if fast else range(len(SCRIPT))
     sid = None
+    state = "IDLE"
     for i in idx:
         title, msgs = SCRIPT[i]
         print("\n" + "=" * 66)
         print(title)
         for m in msgs:
+            if m == "确认" and state != "AWAIT_CONFIRM":
+                continue
             print(f"  用户：{m}")
             try:
-                d = post(m, sid)
+                d = post(client, m, sid)
             except Exception as e:                                # noqa: BLE001
                 print(f"  !! 请求失败：{e}")
                 return 1
             sid = d["session_id"]
+            state = d["state"]
             show(d)
             if d["debug"].get("guard_violations"):
                 print(f"  !! 幻觉拦截：{d['debug']['guard_violations']}")
     try:
-        v = httpx.get(f"{BASE}/api/audit/verify", timeout=10, trust_env=False).json()
+        v = client.get("/api/audit/verify").json()
         print("\n" + "=" * 66)
         print(f"审计链校验：{'通过' if v.get('ok') else '断链'}，共 {v.get('total')} 条记录")
     except Exception:                                            # noqa: BLE001

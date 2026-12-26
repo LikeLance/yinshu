@@ -148,6 +148,8 @@ def save(s: Session) -> None:
 
 
 def reset(s: Session) -> None:
+    if s.state == "IDLE" and not s.stash and not s.history:
+        return
     s.state = "IDLE"
     s.stash = {}
     s.history = []

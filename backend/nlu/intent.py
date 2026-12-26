@@ -8,7 +8,7 @@ from __future__ import annotations
 import re
 
 from backend.nlu.normalize import normalize
-from backend.nlu.slots import (parse_amount, parse_card_last4, parse_keyword_after, parse_memo,
+from backend.nlu.slots import (parse_aa_total, parse_amount, parse_card_last4, parse_keyword_after, parse_memo,
                                parse_payee, parse_people, parse_period, parse_when)
 
 INTENTS = [
@@ -54,7 +54,6 @@ def parse(text: str) -> dict:
     t = normalize(text)
     low = t.lower()
     when = parse_when(t)
-    amount = parse_amount(t)
 
     def out(intent: str, conf: float = 0.9, **slots) -> dict:
         base = {"period": None, "payee_raw": None, "amount": None, "memo": None,
@@ -72,7 +71,7 @@ def parse(text: str) -> dict:
 
     # 2) AA 收款
     if "aa" in low or "平摊" in t or "各付" in t or "分摊" in t:
-        return out("transfer.collect", 0.92, amount=amount, people=parse_people(t),
+        return out("transfer.collect", 0.92, amount=parse_aa_total(t), people=parse_people(t),
                    memo=parse_memo(t) or "AA 收款")
 
     # 3/4) 订阅代扣
@@ -85,6 +84,7 @@ def parse(text: str) -> dict:
     if any(k in t for k in sub_kw) or "续费" in t:
         return out("sub.list", 0.9)
 
+    amount = parse_amount(t)
     # 5-8) 卡片
     if "挂失" in t:
         return out("card.loss", 0.95)
@@ -142,14 +142,15 @@ def is_confirm(text: str) -> bool:
 
     原实现用 `startswith`，于是「好的，不过改成 600」也被判成确认，
     直接把原金额转了出去——这是最危险的一类误判：用户明明改了主意。
-    现在要求整句去标点后**就是**确认词，或确认词 + 极短附着语（≤6 字）。
+    去掉标点后仅接受确认词和明确的简短后缀。
     """
     t = _norm_cmd(text)
     if not t:
         return False
     if t in CONFIRM_WORDS:
         return True
-    return len(t) <= 6 and any(t.startswith(w) for w in CONFIRM_WORDS)
+    return any(t.endswith(suffix) and t.removesuffix(suffix) in CONFIRM_WORDS
+               for suffix in ("吧", "了", "执行", "办理"))
 
 
 def starts_with_confirm(text: str) -> bool:
@@ -159,7 +160,7 @@ def starts_with_confirm(text: str) -> bool:
 
 
 def is_cancel(text: str) -> bool:
-    t = (text or "").strip().lower()
+    t = _norm_cmd(text)
     return any(t == w or t.startswith(w) for w in CANCEL_WORDS)
 
 

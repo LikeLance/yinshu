@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import time
 from decimal import Decimal
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from backend.core import clock
 from backend.core.errors import YinshuError
@@ -18,6 +18,9 @@ from backend.planner.contracts import Plan
 from backend.security import policy
 from backend.services.view import first_of
 from backend.tools import gateway
+
+if TYPE_CHECKING:
+    from backend.session import fsm
 
 
 RISK_ORDER = {"R1": 1, "R2": 2, "R3": 3, "R4": 4, "R5": 5}
@@ -44,7 +47,7 @@ def build_context(plan: Plan, slots: dict, out: executor.Outcome, stats: dict, i
              s: fsm.Session, degraded: bool = False) -> policy.Context:
     action = plan.primary_action() or "transfer.create"
     amt = Decimal("0")
-    for k in ("amount", "budget", "daily_limit"):
+    for k in ("gift_amount", "amount", "budget", "daily_limit"):
         if slots.get(k) not in (None, "", []):
             try:
                 amt = Decimal(str(slots[k]))

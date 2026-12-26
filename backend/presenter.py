@@ -64,6 +64,7 @@ def build(intent: str, plan: Plan, out: Outcome, decision: Decision | None,
         })
         extra |= st1 | {t.get("payee_last4", ""), t.get("payee_name", "")} - {""}
         card = {"type": "receipt", "title": "转账成功", "tone": "ok",
+                "export": "transfers",
                 "rows": _rows([("收款人", f"{t.get('payee_name')}（尾号 {t.get('payee_last4')}）"),
                                ("金额", f"{t.get('amount')} 元"),
                                ("备注", memo or "—"),
@@ -85,6 +86,7 @@ def build(intent: str, plan: Plan, out: Outcome, decision: Decision | None,
              "first": t.get("first_run_at", "")})
         extra |= st1
         card = {"type": "receipt", "title": "定时转账已生效", "tone": "ok",
+                "export": "transfers",
                 "rows": _rows([("收款人", t.get("payee_name")), ("金额", f"{t.get('amount')} 元"),
                                ("周期", rec_txt or "单次"), ("首次执行", t.get("first_run_at")),
                                ("凭据", f"SC{t.get('transfer_id')}")]),
@@ -92,13 +94,22 @@ def build(intent: str, plan: Plan, out: Outcome, decision: Decision | None,
 
     elif intent == "transfer.collect" and "s1" in r:
         t = r["s1"]
+        shares = t["shares"]
+        higher = shares.count(shares[0])
+        if higher == len(shares):
+            split = f"每人 {shares[0]} 元"
+            detail = ("每人", f"{shares[0]} 元")
+        else:
+            split = f"{higher} 人各 {shares[0]} 元，{len(shares) - higher} 人各 {shares[-1]} 元"
+            detail = ("分摊明细", split)
+            extra.update({str(higher), str(len(shares) - higher)})
         text, st1 = guard.render(
-            "AA 收款单已生成：总价 {total} 元、{people} 人，每人 {per} 元，差额已自动摊入最后一笔。",
-            {"total": t.get("total", ""), "people": t.get("people", ""), "per": t.get("per_person", "")})
+            "AA 收款单已生成，共 {total} 元，由 {people} 人分摊。{split}。",
+            {"total": t["total"], "people": t["people"], "split": split})
         extra |= st1
         card = {"type": "receipt", "title": "AA 收款已发起", "tone": "ok",
                 "rows": _rows([("总额", f"{t.get('total')} 元"), ("人数", t.get("people")),
-                               ("每人", f"{t.get('per_person')} 元"),
+                               detail,
                                ("收款单号", t.get("request_id"))]),
                 "note": "已向其余成员推送收款请求"}
 
@@ -137,6 +148,7 @@ def build(intent: str, plan: Plan, out: Outcome, decision: Decision | None,
                                      {"label": (plan.slots.get("period") or {}).get("label", "本期")})
         extra |= st1
         card = {"type": "bill", "title": "账单结构分析",
+                "period": plan.slots.get("period"),
                 "range": t.get("range", ""),
                 "total": t.get("total_out"), "count": t.get("count"), "mom": mom,
                 "categories": cats[:6],
@@ -157,6 +169,7 @@ def build(intent: str, plan: Plan, out: Outcome, decision: Decision | None,
             text, st1 = guard.render("这段流水没有发现明显异常。", {})
         extra |= st1
         card = {"type": "anomaly", "title": "异常交易核查", "tone": "warn",
+                "period": plan.slots.get("period"),
                 "count": len(items),
                 "items": [{"ts": x["ts"], "merchant": x["merchant"], "amount": x["amount"],
                            "category": x["category"], "reason": x["reason"],
@@ -306,13 +319,13 @@ def build(intent: str, plan: Plan, out: Outcome, decision: Decision | None,
         gifts = (r["s2"].get("gifts") or [])
         hold = r.get("s1") or {}
         text, st1 = guard.render(
-            "已锁定 {amt} 元专项资金（订单 {hid}），并生成 {n} 个方案。选择后将按所选方案下单；未选择前不会下单。",
+            "已预留 {amt} 元生日预算（编号 {hid}），为您找到了 {n} 个礼物方案。",
             {"amt": hold.get("amount", ""), "hid": hold.get("hold_id", ""), "n": len(gifts)})
         extra |= st1
         card = {"type": "choose", "title": "选一个礼物方案", "kind": "gift",
                 "options": [{"id": g["gift_id"], "label": g["name"],
                              "sub": f"{g['amount']} 元 · {g['vendor']}"} for g in gifts],
-                "note": f"专项资金 {hold.get('amount')} 元已锁定，确认方案后扣款"}
+                "note": f"已预留 {hold.get('amount')} 元。选定礼物后还需确认，取消可释放预算。"}
 
     elif intent == "gift.order" and "s1" in r:
         t = r["s1"]

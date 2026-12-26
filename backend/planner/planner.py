@@ -11,7 +11,6 @@ from __future__ import annotations
 
 from decimal import Decimal
 
-from backend.core.config import DEMO_USER_ID
 from backend.planner.contracts import Plan, Step
 
 # 仅用于演示和缺省兜底。正常请求通过 build(..., account_id=...) 传入按身份解析的账户。
@@ -187,6 +186,14 @@ def build(intent: str, slots: dict, account_id: int = ACCOUNT_ID) -> Plan:
         ])
 
     # ---------------- 跨场景联动 ----------------
+    if intent == "gift.order":
+        return Plan(intent=intent, slots=s, steps=[
+            Step(id="s1", tool="gift.order",
+                 args={"gift_id": s["gift_id"], "hold_id": s["hold_id"],
+                       "deliver_at": when.get("date") or ""},
+                 label=f"下单「{s['gift_name']}」", on_fail="compensate"),
+        ])
+
     if intent == "cross.birthday":
         budget = s.get("budget") or "800"
         expire = when.get("date") or None

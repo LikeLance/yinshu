@@ -16,6 +16,7 @@ from backend.planner import executor, fingerprint
 from backend.planner.contracts import Plan
 from backend.presenter import build as build_presentation, confirm_rows
 from backend.security import audit, policy
+from backend.services.choose import release_budget, settle
 from backend.services.context import (build_context, compute_drift, risk_stats,
                                        take_snapshot)
 from backend.services.view import build_response, guard_check, notice
@@ -30,7 +31,7 @@ def stash_pending(s: fsm.Session, plan: Plan, out: executor.Outcome, ctx: policy
         "fp": fingerprint.of(plan, slots, out.results),
         "ver": s.ver,
         "confirm_id": uuid.uuid4().hex,
-        "plan": plan, "out": out, "decision": d, "slots": slots,
+        "plan": plan, "decision": d, "slots": slots,
         "intent": intent, "inj": inj,
         "snapshot": take_snapshot(slots, out, ctx, d),
         "double": d.require_double_confirm, "confirm_n": 0,
@@ -57,7 +58,7 @@ def irreversible_steps(plan: Plan) -> list[str]:
 
 def confirm_card(plan: Plan, slots: dict, out: executor.Outcome, d: policy.Decision,
                   extra_rows: list[list[str]] | None = None,
-                  note: str = "确认后才会执行；可随时取消") -> dict:
+                  note: str = "确认后执行，确认前可取消") -> dict:
     rows = confirm_rows(plan, slots, out)
     if extra_rows:
         rows = extra_rows + rows
@@ -84,11 +85,8 @@ def execute_pending(s: fsm.Session, trace: str, t0: float, p: Any = None) -> dic
     slots: dict = stash["slots"]
     intent: str = stash["intent"]
     inj = bool(stash.get("inj"))
-    _stats, _ok = risk_stats()
-    d_old: policy.Decision = stash.get("decision") or policy.decide(
-        build_context(plan, slots, stash.get("out") or executor.Outcome(), _stats, inj, s,
-                      degraded=not _ok))
     confirm_id = str(stash.get("confirm_id") or uuid.uuid4().hex)
+    debug = {"intent": intent, "plan": [st.model_dump() for st in plan.steps]}
 
     # 1) 重新预览：只读步骤重跑，确认"世界还是那个世界"
     fresh = executor.Outcome()
@@ -99,13 +97,15 @@ def execute_pending(s: fsm.Session, trace: str, t0: float, p: Any = None) -> dic
         fsm.reset(s)
         msg = e.user_msg or "执行前复核没通过，请重新发起。"
         return build_response(s, trace, msg, notice("danger", "已终止", [msg]),
-                     {"error": e.code, "rechecked": True}, t0)
+                     {**debug, "error": e.code, "rechecked": True}, t0)
 
     # 2) 重算指纹 + 重新决策 + 比对漂移
     fp2 = fingerprint.of(plan, slots, fresh.results)
     stats2, ok2 = risk_stats()
     ctx2 = build_context(plan, slots, fresh, stats2, inj, s, degraded=not ok2)
     d2 = policy.decide(ctx2)
+    d_old = stash.get("decision") or d2
+    debug["decision"] = d2.to_dict()
     snap2 = take_snapshot(slots, fresh, ctx2, d2)
     drift = compute_drift(stash.get("snapshot") or {}, snap2, stash.get("fp"), fp2, d_old, d2)
     audit.append(trace, "confirm_recheck",
@@ -114,22 +114,30 @@ def execute_pending(s: fsm.Session, trace: str, t0: float, p: Any = None) -> dic
                   "tier": f"{d_old.tier}->{d2.tier}"},
                  "stale" if drift["hard"] else "ok")
 
+    if d2.tier in ("DENY", "HANDOFF"):
+        release_budget(slots, trace)
+        fsm.reset(s)
+        denied = d2.tier == "DENY"
+        title = "已拒绝执行" if denied else "需要人工复核"
+        return build_response(s, trace, f"复核结果有变化，{title}。",
+                              notice("danger" if denied else "warn", title, d2.reasons),
+                              {**debug, "rechecked": True, "changes": drift["changes"]}, t0)
+
     if drift["hard"]:
         # 用最新状态重建确认卡：用户看到的就是"即将执行"的那一版
         stash_pending(s, plan, fresh, ctx2, d2, slots, intent, inj)
         card = confirm_card(plan, slots, fresh, d2,
                              extra_rows=[["已变化", c] for c in drift["changes"]],
-                             note="情况有变，请重新确认；说「取消」随时终止")
+                             note="情况有变，请重新确认，也可以说「取消」终止办理")
         return build_response(s, trace, "这笔的状态发生了变化，需要您重新确认一次。", card,
-                     {"stale": True, "changes": drift["changes"],
-                      "decision": d2.to_dict()}, t0)
+                     {**debug, "stale": True, "changes": drift["changes"]}, t0)
 
     # 3) 抢占：用户可能重复点击，多个 worker 也可能同时收到确认，只有一个请求获得执行权
     if not fsm.claim(s, p, {**stash, "fp": fp2, "snapshot": snap2}):
         audit.append(trace, "confirm_duplicate", {}, "ok")
         return build_response(s, trace, "这笔已经在处理了，请勿重复确认。",
                      notice("info", "处理中", ["同一笔只会执行一次"]),
-                     {"duplicate_confirm": True}, t0)
+                     {**debug, "duplicate_confirm": True}, t0)
 
     # 4) 执行：幂等种子用 confirm_id，跨重试稳定
     try:
@@ -138,8 +146,11 @@ def execute_pending(s: fsm.Session, trace: str, t0: float, p: Any = None) -> dic
         audit.append(trace, "execute_failed", {"code": e.code}, "error")
         fsm.reset(s)
         msg = e.user_msg or "执行失败，请稍后再试。"
-        return build_response(s, trace, msg, notice("danger", "执行未完成", [msg]),
-                     {"error": e.code, "compensated": fresh.compensated}, t0)
+        lines = [msg]
+        if fresh.compensated:
+            lines.append("已释放礼物预算")
+        return build_response(s, trace, msg, notice("danger", "执行未完成", lines),
+                     {**debug, "error": e.code, "compensated": fresh.compensated}, t0)
 
     text_out, card, extra = build_presentation(intent, plan, out, d2, slots)
     bad = guard_check(text_out, card, executor.facts(slots, out.results, extra))
@@ -153,7 +164,7 @@ def execute_pending(s: fsm.Session, trace: str, t0: float, p: Any = None) -> dic
     audit.append(trace, "execute_ok", {"intent": intent, "confirm_id": confirm_id,
                                        "compensated": fresh.compensated}, "ok")
     fsm.finish(s, "EXECUTED")
-    fsm.reset(s)
+    settle(s, intent, slots, card, out)
     return build_response(s, trace, text_out, card,
-                 {"decision": d2.to_dict(), "guard_violations": bad,
+                 {**debug, "guard_violations": bad,
                   "compensated": fresh.compensated, "drift": drift["soft"]}, t0)

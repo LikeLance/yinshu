@@ -275,12 +275,15 @@ def _post(name: str, data: dict, local: dict | None = None) -> dict:
         items = data.get("cards") or []
         last4 = local.get("last4")
         if last4:
-            return _pick(items, "last4", last4, data)
-        if len(items) == 1:
-            data["chosen"] = items[0]["id"]
-        elif items:
+            items = [item for item in items if item["last4"] == last4]
+        if not items:
+            data["not_found"] = True
+        elif len(items) == 1:
             data["chosen"] = items[0]["id"]
             data["picked"] = items[0]
+        else:
+            data["options"] = items
+            data["ambiguous"] = True
         return data
 
     if name == "wealth.products":
@@ -299,10 +302,9 @@ def _post(name: str, data: dict, local: dict | None = None) -> dict:
                 data["chosen"] = hit[0]["id"]
                 data["picked"] = hit[0]
             elif len(hit) > 1:
-                # 取相似度最高的一个（理财语义上"最接近"即可，不必打断用户）
-                data["chosen"] = hit[0]["id"]
-                data["picked"] = hit[0]
-                data["ambiguous"] = False
+                data["chosen"] = None
+                data["options"] = hit
+                data["ambiguous"] = True
             else:
                 data["chosen"] = None
                 data["not_found"] = True

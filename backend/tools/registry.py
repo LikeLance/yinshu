@@ -51,6 +51,12 @@ _reg(ToolSpec("bill.summary", "GET", "/v1/bills/summary",
 _reg(ToolSpec("bill.anomalies", "GET", "/v1/bills/anomalies",
               {"from": str, "to": str, "account_id": int}, ("from", "to"), {},
               desc="异常交易识别"))
+_reg(ToolSpec("bill.transactions", "GET", "/v1/bills/transactions",
+              {"from": str, "to": str, "limit": int}, ("from", "to"),
+              desc="查询默认账户的账单明细"))
+_reg(ToolSpec("transfer.list", "GET", "/v1/transfers",
+              {"from": str, "to": str, "limit": int}, ("from", "to"),
+              desc="按创建日期查询转账记录"))
 _reg(ToolSpec("wealth.products", "GET", "/v1/wealth/products",
               {"risk_max": str, "term_max": int, "keyword": str}, (), {"risk_max": "R3", "term_max": 9999},
               local=("keyword",), desc="理财货架检索"))
@@ -94,7 +100,7 @@ _reg(ToolSpec("sub.cancel", "POST", "/v1/subscriptions/{sub_id}/cancel",
               {"sub_id": int}, ("sub_id",), {},
               action="sub.cancel", money=False, gated=True, reversible=False, desc="取消订阅"))
 _reg(ToolSpec("gift.order", "POST", "/v1/partner/gift/order",
-              {"gift_id": str, "deliver_at": str}, ("gift_id",), {},
+              {"gift_id": str, "deliver_at": str, "hold_id": int}, ("gift_id",), {},
               action="gift.order", money=True, reversible=True, idem=True, desc="礼物下单（三方）"))
 
 # ---- 非资金但改变状态 ----

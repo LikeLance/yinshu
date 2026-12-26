@@ -8,7 +8,7 @@
 <style>
   :root{
     --canvas:#f3f6fb;--surface:#fff;--surface-2:#f7f9fc;--surface-3:#eef2f8;
-    --ink:#17233b;--ink-2:#44516a;--muted:#718096;--line:#e3e9f1;
+    --ink:#17233b;--ink-2:#44516a;--muted:#596b84;--line:#e3e9f1;
     --brand:#3159d9;--brand-dark:#2446b5;--brand-soft:#edf2ff;
     --ok:#087b67;--ok-soft:#e9f7f2;--warn:#9a5b0b;--warn-soft:#fff6e7;
     --danger:#bd3d49;--danger-soft:#fff0f1;
@@ -16,6 +16,7 @@
     --radius:22px;--mono:ui-monospace,SFMono-Regular,Menlo,Consolas,"Cascadia Mono",monospace;
   }
   *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+  [hidden]{display:none!important}
   html,body{height:100%}
   body{margin:0;background:var(--canvas);color:var(--ink);font-family:"PingFang SC","Microsoft YaHei","Segoe UI",system-ui,sans-serif;overflow:hidden}
   body::before{content:"";position:fixed;inset:0;pointer-events:none;background:radial-gradient(900px 500px at 8% -10%,rgba(90,126,224,.12),transparent 65%),radial-gradient(700px 420px at 100% 0,rgba(44,168,145,.08),transparent 60%)}
@@ -27,7 +28,7 @@
   .sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
   .svg-sprite{position:absolute;width:0;height:0;overflow:hidden}
 
-  .app-shell{position:relative;display:grid;grid-template-columns:minmax(0,1fr) 380px;width:min(1180px,calc(100% - 40px));height:min(900px,calc(100dvh - 40px));min-height:580px;margin:20px auto;background:var(--surface);border:1px solid rgba(219,227,239,.9);border-radius:var(--radius);box-shadow:var(--shadow);overflow:hidden}
+  .app-shell{position:relative;display:grid;grid-template-columns:minmax(0,1fr) 380px;width:min(1180px,calc(100% - 40px));height:min(900px,calc(100dvh - 40px));grid-template-rows:minmax(0,1fr);margin:20px auto;background:var(--surface);border:1px solid rgba(219,227,239,.9);border-radius:var(--radius);box-shadow:var(--shadow);overflow:hidden}
   .conversation-panel{min-width:0;min-height:0;display:flex;flex-direction:column;background:var(--surface)}
   .app-header{min-height:82px;padding:18px 24px;display:flex;align-items:center;gap:12px;border-bottom:1px solid var(--line);background:rgba(255,255,255,.96);z-index:2}
   .brand{display:flex;align-items:center;gap:11px;min-width:0}
@@ -41,28 +42,66 @@
   .icon-btn{width:36px;height:36px;display:inline-grid;place-items:center;border:1px solid var(--line);border-radius:11px;background:var(--surface);color:var(--ink-2);transition:background .18s,border-color .18s,color .18s}
   .icon-btn:hover{background:var(--surface-2);border-color:#cbd5e5;color:var(--brand)}
   .mobile-trace{display:none}
+  .export-link{display:inline-flex;align-items:center;justify-content:center;gap:6px;background:var(--brand-soft);color:var(--brand-dark);border:none;border-radius:10px;height:36px;padding:0 12px;font-size:12px;font-weight:650;white-space:nowrap}
+  .export-link .icon{width:16px;height:16px}
+  .export-link:hover{background:#e1eaff}
+  .bubble .export-link{margin-top:9px}
+  .export-dialog{padding:0;border:0;color:var(--ink);border-radius:20px;box-shadow:var(--shadow);width:min(454px,calc(100% - 24px));max-width:none;max-height:calc(100dvh - 24px);overscroll-behavior:contain}
+  .export-dialog::backdrop{background:rgba(15,26,46,.38);backdrop-filter:blur(4px)}
+  .export-form{padding:24px;font-size:13px}
+  .export-head{display:flex;align-items:center;gap:10px}
+  .export-head>.icon{color:var(--brand);height:36px;width:36px;padding:8px;border-radius:11px;background:var(--brand-soft)}
+  .export-head h2{margin:0 auto 0 0;font-size:18px}
+  .export-head button{border:none}
+  .export-form fieldset{border:0;margin:0;padding:0;min-width:0}
+  .export-label{display:block;font-size:13px;font-weight:650;margin:20px 0 9px}
+  .export-form select,.export-form input[type=date]{display:block;appearance:none;background:white;color:var(--ink);font:inherit;height:42px;padding:0 11px;border:1px solid #d5deea;border-radius:10px;width:100%;min-width:0}
+  .export-form select{cursor:pointer;padding-right:32px}
+  .export-form select:focus{outline:2px solid rgba(49,89,217,.17);border-color:#89a5ff}
+  .export-select{position:relative}
+  .export-select .icon{position:absolute;right:12px;top:12px;pointer-events:none;color:var(--muted)}
+  .export-presets,.export-dates,.export-formats{display:flex;align-items:center;gap:8px}
+  .export-presets{margin-bottom:10px}
+  .export-presets button{border:1px solid transparent;padding:7px 2px;flex:1;font-size:12px;color:var(--ink-2);background:var(--surface-2);border-radius:8px}
+  .export-formats label{display:flex;align-items:center;gap:7px;flex:1;border:1px solid #d5deea;border-radius:11px;padding:13px 12px;cursor:pointer;font-weight:650}
+  .export-formats small{font-weight:450;color:var(--muted)}
+  .export-formats input{margin:0;accent-color:var(--brand)}
+  .export-formats label:has(input:checked),.export-presets button[aria-pressed=true]{background:var(--brand-soft);border-color:#89a5ff;color:var(--brand-dark)}
+  .export-dates{font-size:13px;color:var(--muted)}
+  .export-note{font-size:12px;line-height:1.65;color:var(--muted);margin:12px 0 0}
+  .export-error{color:var(--danger);margin:12px 0 0;font-size:13px}
+  .export-error:empty{display:none}
+  .export-form .btn{width:100%;margin-top:20px;min-height:44px;font-size:14px}
 
   .chat{flex:1;min-height:0;overflow-y:auto;overscroll-behavior:contain;scroll-behavior:smooth;padding:26px 28px 20px;background:linear-gradient(180deg,#fbfcfe 0%,#f7f9fc 100%)}
   .chat::-webkit-scrollbar,.insights-body::-webkit-scrollbar{width:5px}
   .chat::-webkit-scrollbar-thumb,.insights-body::-webkit-scrollbar-thumb{background:#d4ddea;border-radius:10px}
-  .welcome{padding:14px 2px 24px;animation:rise .35s ease both}
-  .welcome-icon{width:48px;height:48px;display:grid;place-items:center;border-radius:16px;background:var(--brand-soft);color:var(--brand);margin-bottom:20px}
-  .welcome-icon .icon{width:25px;height:25px}
-  .eyebrow{font-size:10px;font-weight:750;letter-spacing:.16em;color:var(--brand);text-transform:uppercase;margin-bottom:8px}
-  .welcome h1{font-size:27px;line-height:1.35;letter-spacing:-.035em;margin:0 0 10px;font-weight:730}
-  .welcome>p{font-size:13px;line-height:1.8;color:var(--ink-2);max-width:520px;margin:0}
-  .trust-list{display:flex;flex-wrap:wrap;gap:8px;margin-top:20px}
-  .trust-item{display:inline-flex;align-items:center;gap:6px;font-size:11px;color:var(--ink-2);background:var(--surface);border:1px solid var(--line);border-radius:9px;padding:7px 9px}
-  .trust-item .icon{width:14px;height:14px;color:var(--ok)}
+  .welcome{max-width:660px;margin:0 auto;padding:clamp(8px,4vh,44px) 0 8px;animation:rise .35s ease both}
+  .eyebrow{display:flex;gap:8px;align-items:center;font-size:12px;font-weight:680;color:var(--brand);margin-bottom:12px}
+  .welcome h1{font-size:28px;line-height:1.35;letter-spacing:-.035em;margin:0 0 10px;font-weight:730}
+  .welcome>p{font-size:14px;line-height:1.7;color:var(--ink-2);margin:0}
+  .services{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin-top:26px}
+  .service{background:white;text-align:left;color:var(--ink);border:1px solid var(--line);border-radius:15px;display:flex;gap:13px;align-items:center;padding:19px 16px;transition:box-shadow .2s,border-color .2s}
+  .service:hover{border-color:#bacbf9;box-shadow:0 5px 16px #3159d910}
+  .service-icon{display:grid;place-items:center;background:var(--brand-soft);color:var(--brand);width:38px;height:38px;border-radius:12px;flex:none}
+  .service:nth-child(3n+2) .service-icon{background:var(--ok-soft);color:var(--ok)}
+  .service:nth-child(3n) .service-icon{background:#f2effd;color:#7150b0}
+  .service strong{display:block;font-size:14px;font-weight:650}
+  .service small{display:block;font-size:12px;line-height:1.6;color:var(--muted);margin-top:4px}
+  .service .arrow{margin-left:auto;transform:rotate(-90deg);color:#8b9bb5;width:15px}
+  .task-bar{display:flex;gap:8px;align-items:center;font-size:12px;color:var(--ink-2);padding:0 2px 5px}
+  .task-bar .icon{color:var(--brand);width:16px}
+  .task-bar button{margin-left:auto;border:none;color:var(--brand);font-weight:650;background:var(--brand-soft);border-radius:8px;padding:8px 12px}
+  .msg.agent .bubble{width:455px}
 
   .msg{display:flex;gap:10px;margin:0 0 18px;animation:rise .25s ease both}
   .msg.me{justify-content:flex-end;padding-left:56px}
   .avatar{width:30px;height:30px;border-radius:10px;background:var(--brand-soft);color:var(--brand);display:grid;place-items:center;flex:0 0 auto;margin-top:2px}
   .avatar .icon{width:17px;height:17px}
-  .bubble{min-width:0;max-width:calc(100% - 40px);font-size:13px;line-height:1.75;color:var(--ink-2)}
+  .bubble{min-width:0;overflow-wrap:anywhere;max-width:calc(100% - 40px);font-size:14px;line-height:1.75;color:var(--ink-2)}
   .msg.me .bubble{max-width:80%;padding:10px 15px;border-radius:16px 16px 4px 16px;background:var(--brand);color:#fff;box-shadow:0 5px 16px rgba(49,89,217,.16)}
   .reply{padding:2px 0 0;color:var(--ink);font-weight:520}
-  .meta{display:flex;align-items:center;flex-wrap:wrap;gap:6px;margin-top:10px;font-family:var(--mono);font-size:9.5px;color:var(--muted)}
+  .meta{display:flex;align-items:center;flex-wrap:wrap;gap:6px;margin-top:10px;font-family:var(--mono);font-size:11px;color:var(--muted)}
   .meta span+span::before{content:"·";margin-right:6px;color:#a8b3c3}
   .typing{display:flex;align-items:center;gap:5px;height:34px;padding:0 4px}
   .typing i{width:6px;height:6px;border-radius:50%;background:#9cabc0;animation:bounce 1s infinite}
@@ -70,25 +109,25 @@
   .typing-label{font-size:11px;color:var(--muted);margin-left:5px}
 
   .card{margin-top:10px;border:1px solid var(--line);border-radius:15px;overflow:hidden;background:var(--surface);box-shadow:0 2px 7px rgba(31,48,82,.025)}
-  .card-h{min-height:44px;padding:11px 13px;display:flex;align-items:center;gap:8px;border-bottom:1px solid var(--line);font-size:12px;font-weight:680;color:var(--ink)}
+  .card-h{min-height:44px;padding:11px 13px;display:flex;align-items:center;gap:8px;border-bottom:1px solid var(--line);font-size:13px;font-weight:680;color:var(--ink)}
   .card-h>.icon{width:16px;height:16px;color:var(--brand)}
   .card-b{padding:13px}
-  .tag{display:inline-flex;align-items:center;gap:4px;margin-left:auto;padding:3px 7px;border-radius:6px;font-size:9.5px;font-weight:700;white-space:nowrap}
+  .tag{display:inline-flex;align-items:center;gap:4px;margin-left:auto;padding:3px 7px;border-radius:6px;font-size:11px;font-weight:700;white-space:nowrap}
   .tag.auto{background:var(--ok-soft);color:var(--ok)}
   .tag.confirm{background:var(--warn-soft);color:var(--warn)}
   .tag.danger{background:var(--danger-soft);color:var(--danger)}
   .rows{display:flex;flex-direction:column;gap:9px}
-  .row{display:flex;justify-content:space-between;align-items:flex-start;gap:16px;font-size:12px}
+  .row{display:flex;justify-content:space-between;align-items:flex-start;gap:16px;font-size:13px}
   .row .k{color:var(--muted);flex:0 0 auto}
   .row .v{text-align:right;color:var(--ink);font-weight:620;overflow-wrap:anywhere}
-  .note{margin-top:11px;padding-top:10px;border-top:1px dashed var(--line);font-size:10.5px;line-height:1.7;color:var(--muted)}
+  .note{margin-top:11px;padding-top:10px;border-top:1px dashed var(--line);font-size:11.5px;line-height:1.7;color:var(--muted)}
   .reasons{margin-top:12px;background:var(--warn-soft);border-radius:10px;padding:10px 11px}
   .reasons h5{display:flex;align-items:center;gap:5px;margin:0 0 6px;font-size:10.5px;color:var(--warn);font-weight:700}
   .reasons h5 .icon{width:13px;height:13px}
   .reasons ul{margin:0;padding-left:16px}
-  .reasons li{font-size:10.5px;line-height:1.65;color:#76501e;margin:2px 0}
+  .reasons li{font-size:11.5px;line-height:1.65;color:#76501e;margin:2px 0}
   .btns{display:flex;gap:8px;margin-top:13px}
-  .btn{min-height:40px;flex:1;display:inline-flex;align-items:center;justify-content:center;gap:6px;border:1px solid transparent;border-radius:11px;padding:9px 13px;font-size:12px;font-weight:680;background:var(--brand);color:#fff;transition:background .18s,transform .18s,border-color .18s}
+  .btn{min-height:40px;flex:1;display:inline-flex;align-items:center;justify-content:center;gap:6px;border:1px solid transparent;border-radius:11px;padding:9px 13px;font-size:13px;font-weight:680;background:var(--brand);color:#fff;transition:background .18s,transform .18s,border-color .18s}
   .btn:hover:not(:disabled){background:var(--brand-dark)}
   .btn:active:not(:disabled){transform:translateY(1px)}
   .btn.ghost{background:var(--surface-2);border-color:var(--line);color:var(--ink-2)}
@@ -122,7 +161,7 @@
 
   .bars{display:flex;flex-direction:column;gap:11px}
   .bill-total{font:700 25px/1.2 var(--mono);letter-spacing:-.04em;color:var(--ink)}
-  .bill-unit{font:11px/1.5 inherit;color:var(--muted);margin-left:6px}
+  .bill-unit{font-size:12px;color:var(--muted);margin-left:6px}
   .bill-range{font:9.5px/1.5 var(--mono);color:var(--muted);margin:5px 0 15px}
   .bar-top{display:flex;justify-content:space-between;gap:10px;margin-bottom:5px;font-size:10.5px}
   .bar-top .n{color:var(--ink-2)}.bar-top .a{font-family:var(--mono);font-size:10px;color:var(--muted)}
@@ -143,29 +182,29 @@
   .sub-item .m{font-weight:650;color:var(--ink)}.sub-item .d{font-size:9.5px;color:var(--muted);margin-top:3px}.sub-item .amt{font-family:var(--mono);font-size:10.5px;color:var(--ink-2);text-align:right}
   .opt{width:100%;text-align:left;border:1px solid var(--line);background:var(--surface);border-radius:11px;padding:11px 12px;margin-bottom:8px;transition:border-color .18s,background .18s,transform .18s;color:var(--ink)}
   .opt:hover:not(:disabled){border-color:#aebfe9;background:var(--brand-soft);transform:translateY(-1px)}
-  .opt .ol{font-size:11.5px;font-weight:650}.opt .os{font-size:10px;color:var(--muted);margin-top:4px;line-height:1.55}
+  .opt .ol{font-size:12.5px;font-weight:650}.opt .os{font-size:11px;color:var(--muted);margin-top:4px;line-height:1.55}
   .notice{display:flex;gap:10px;align-items:stretch}.notice .bar{width:3px;flex:0 0 auto;border-radius:4px;background:var(--muted)}
   .notice.warn .bar{background:var(--warn)}.notice.danger .bar{background:var(--danger)}.notice.ok .bar{background:var(--ok)}
-  .notice ul{margin:0;padding-left:16px;font-size:11px;line-height:1.75;color:var(--ink-2)}
+  .notice ul{margin:0;padding-left:16px;font-size:12px;line-height:1.75;color:var(--ink-2)}
   .error-box{display:flex;gap:10px;align-items:flex-start;padding:12px;border:1px solid #efcfd2;background:var(--danger-soft);border-radius:12px;color:var(--danger)}
   .error-box .icon{margin-top:2px}.error-title{font-size:11.5px;font-weight:700}.error-text{font-size:10.5px;line-height:1.6;margin-top:3px}
-  .error-box .btn{flex:0 0 auto;min-height:32px;padding:5px 10px;font-size:10px;background:#fff;color:var(--danger);border-color:#efcfd2}
+  .error-box .btn{flex:0 0 auto;min-height:32px;padding:5px 10px;font-size:11px;background:#fff;color:var(--danger);border-color:#efcfd2}
 
   .input-dock{flex:0 0 auto;padding:12px 22px 15px;background:var(--surface);border-top:1px solid var(--line)}
-  .quick-head{display:flex;justify-content:space-between;align-items:center;margin:0 2px 8px;font-size:10px;color:var(--muted)}
+  .quick-head{display:flex;justify-content:space-between;align-items:center;margin:0 2px 8px;font-size:11px;color:var(--muted)}
   .quick-head span:first-child{font-weight:650;color:var(--ink-2)}
   .chips{display:flex;gap:7px;overflow-x:auto;padding:1px 1px 6px;scrollbar-width:none}
   .chips::-webkit-scrollbar{display:none}
-  .chip-btn{white-space:nowrap;font-size:10.5px;padding:7px 10px;border-radius:9px;border:1px solid var(--line);background:var(--surface-2);color:var(--ink-2);transition:background .18s,border-color .18s,color .18s}
+  .chip-btn{white-space:nowrap;font-size:11.5px;padding:7px 10px;border-radius:9px;border:1px solid var(--line);background:var(--surface-2);color:var(--ink-2);transition:background .18s,border-color .18s,color .18s}
   .chip-btn:hover:not(:disabled){background:var(--brand-soft);border-color:#bdcaf0;color:var(--brand)}
   .composer{display:flex;gap:9px;margin-top:5px}
   .input-wrap{flex:1;min-width:0;position:relative}
-  .composer input{width:100%;height:46px;border:1px solid #dce4ef;background:var(--surface-2);border-radius:13px;padding:0 14px;font-size:12px;color:var(--ink);outline:none;transition:border-color .18s,background .18s,box-shadow .18s}
+  .composer input{width:100%;height:46px;border:1px solid #dce4ef;background:var(--surface-2);border-radius:13px;padding:0 14px;font-size:13px;color:var(--ink);outline:none;transition:border-color .18s,background .18s,box-shadow .18s}
   .composer input::placeholder{color:#929eb0}
   .composer input:focus{border-color:#9fb3e9;background:#fff;box-shadow:0 0 0 3px rgba(49,89,217,.08)}
   .send-btn{height:46px;min-width:88px;display:inline-flex;align-items:center;justify-content:center;gap:7px;border:0;border-radius:13px;background:var(--brand);color:#fff;font-size:12px;font-weight:680;box-shadow:0 5px 14px rgba(49,89,217,.16);transition:background .18s}
   .send-btn:hover:not(:disabled){background:var(--brand-dark)}
-  .composer-note{display:flex;align-items:center;justify-content:center;gap:5px;font-size:9.5px;color:var(--muted);margin-top:10px}
+  .composer-note{display:flex;align-items:center;justify-content:center;gap:5px;font-size:11px;color:var(--muted);margin-top:10px}
   .composer-note .icon{width:12px;height:12px;color:var(--ok)}
   .spinner{width:14px;height:14px;border:2px solid rgba(255,255,255,.35);border-top-color:#fff;border-radius:50%;animation:spin .75s linear infinite}
 
@@ -175,35 +214,35 @@
   .insights-header .status-dot{color:var(--ok);background:var(--ok)}
   .drawer-close{display:none;margin-left:auto}
   .insights-tabs{display:flex;gap:4px;margin:16px 18px 0;padding:4px;background:var(--surface-3);border-radius:11px}
-  .tab-btn{flex:1;border:0;border-radius:8px;background:transparent;color:var(--muted);font-size:10.5px;font-weight:620;padding:8px;transition:background .18s,color .18s,box-shadow .18s}
+  .tab-btn{flex:1;border:0;border-radius:8px;background:transparent;color:var(--muted);font-size:11.5px;font-weight:620;padding:8px;transition:background .18s,color .18s,box-shadow .18s}
   .tab-btn[aria-selected="true"]{background:var(--surface);color:var(--ink);box-shadow:0 1px 4px rgba(31,48,82,.08)}
   .insights-body{flex:1;min-height:0;overflow-y:auto;padding:16px 18px}
   .debug-empty{height:100%;min-height:280px;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;color:var(--muted);padding:24px}
   .debug-empty .empty-icon{width:48px;height:48px;border-radius:15px;display:grid;place-items:center;background:var(--surface-3);color:#8291a8;margin-bottom:14px}
-  .debug-empty h2{font-size:12px;color:var(--ink-2);margin:0 0 7px}.debug-empty p{font-size:10px;line-height:1.7;margin:0;max-width:220px}
+  .debug-empty h2{font-size:12px;color:var(--ink-2);margin:0 0 7px}.debug-empty p{font-size:11px;line-height:1.7;margin:0;max-width:220px}
   .trace-hero{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;margin-bottom:14px}
   .trace-label{font-size:9px;font-weight:750;letter-spacing:.12em;color:var(--muted);text-transform:uppercase;margin-bottom:5px}
   .trace-intent{font-size:17px;font-weight:720;letter-spacing:-.02em;color:var(--ink)}
-  .state-pill{font-size:9px;font-weight:700;padding:5px 7px;border-radius:7px;background:var(--brand-soft);color:var(--brand);white-space:nowrap}
+  .state-pill{font-size:11px;font-weight:700;padding:5px 7px;border-radius:7px;background:var(--brand-soft);color:var(--brand);white-space:nowrap}
   .debug-card{background:var(--surface);border:1px solid var(--line);border-radius:13px;padding:13px;margin-bottom:11px}
-  .debug-card-h{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:11px;font-size:10.5px;font-weight:700;color:var(--ink)}
+  .debug-card-h{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:11px;font-size:11.5px;font-weight:700;color:var(--ink)}
   .debug-card-h .icon{width:15px;height:15px;color:var(--brand)}
   .debug-card-h>span:first-child{display:flex;align-items:center;gap:6px}
   .metric-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
-  .metric{min-width:0}.metric-label{font-size:9px;color:var(--muted);margin-bottom:4px}.metric-value{font-size:11px;font-weight:680;color:var(--ink);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .metric{min-width:0}.metric-label{font-size:11px;color:var(--muted);margin-bottom:4px}.metric-value{font-size:11px;font-weight:680;color:var(--ink);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
   .decision-top{display:flex;align-items:center;gap:12px}
   .risk-score{font:730 26px/1 var(--mono);letter-spacing:-.06em;color:var(--warn)}
   .risk-copy{font-size:9.5px;line-height:1.5;color:var(--muted)}
   .risk-copy strong{display:block;font-size:11px;color:var(--warn);margin-bottom:2px}
   .risk-track{height:5px;background:var(--surface-3);border-radius:10px;margin:11px 0;overflow:hidden}
   .risk-fill{height:100%;border-radius:10px;background:var(--warn)}
-  .decision-reasons{margin:0;padding-left:15px;font-size:9.5px;line-height:1.65;color:var(--ink-2)}
+  .decision-reasons{margin:0;padding-left:15px;font-size:11px;line-height:1.65;color:var(--ink-2)}
   .decision-reasons li+li{margin-top:3px}
   .debug-step{display:grid;grid-template-columns:20px minmax(0,1fr);gap:9px;position:relative;padding-bottom:12px}
   .debug-step:last-child{padding-bottom:0}.debug-step::before{content:"";position:absolute;left:9.5px;top:20px;bottom:0;width:1px;background:var(--line)}.debug-step:last-child::before{display:none}
   .debug-step .num{width:20px;height:20px;border-radius:6px;background:var(--brand-soft);color:var(--brand);display:grid;place-items:center;font-size:9px;font-weight:750;z-index:1}
-  .debug-step-name{font-size:10px;color:var(--ink-2);line-height:1.45}.debug-step-tool{font:8.5px/1.5 var(--mono);color:var(--muted);margin-top:2px;overflow-wrap:anywhere}
-  .audit-line{display:flex;align-items:center;justify-content:space-between;gap:10px;font-size:9.5px;color:var(--muted)}.audit-line strong{font-family:var(--mono);font-weight:600;color:var(--ink-2);overflow:hidden;text-overflow:ellipsis}
+  .debug-step-name{font-size:11px;color:var(--ink-2);line-height:1.45}.debug-step-tool{font:10px/1.5 var(--mono);color:var(--muted);margin-top:2px;overflow-wrap:anywhere}
+  .audit-line{display:flex;align-items:center;justify-content:space-between;gap:10px;font-size:11px;color:var(--muted)}.audit-line strong{font-family:var(--mono);font-weight:600;color:var(--ink-2);overflow:hidden;text-overflow:ellipsis}
   .audit-result{display:flex;align-items:flex-start;gap:8px;margin-top:10px;padding:9px;border-radius:9px;background:var(--ok-soft);color:var(--ok);font-size:9.5px;line-height:1.55}.audit-result.bad{background:var(--danger-soft);color:var(--danger)}.audit-result .icon{width:14px;height:14px;margin-top:1px}
   .raw-json{margin:0;padding:14px;background:#111b2e;color:#b8c8de;border-radius:12px;font:9.5px/1.7 var(--mono);white-space:pre-wrap;overflow-wrap:anywhere;min-height:100%}
   .raw-json .k{color:#79ccef}.raw-json .s{color:#e7c67d}.raw-json .n{color:#b8a6ed}
@@ -227,13 +266,41 @@
     .drawer-close{display:inline-grid}.insights-header{min-height:72px}
   }
   @media (max-width:560px){
+    .header-actions .export-link{height:34px;padding:0 9px}.export-full{display:none}
+    .export-form{padding:18px}.export-label{margin-top:16px}.export-presets{gap:5px}
+    .export-formats label{padding:12px 9px;gap:5px}
+    .export-form input[type=date]{font-size:12px;padding:0 5px}
     .app-shell{width:100%;height:100dvh;min-height:0;margin:0;border:0;border-radius:0;box-shadow:none}
     .app-header{min-height:70px;padding:13px 16px}.brand-mark{width:36px;height:36px;border-radius:11px}.brand-name{font-size:14px}.brand-sub{font-size:9.5px}.header-actions{gap:6px}.icon-btn{width:34px;height:34px}
-    .chat{padding:20px 16px 14px}.welcome{padding-top:10px}.welcome h1{font-size:24px}.welcome-icon{margin-bottom:16px}
-    .msg{gap:8px;margin-bottom:16px}.avatar{width:27px;height:27px;border-radius:9px}.bubble{max-width:calc(100% - 35px);font-size:12px}.msg.me{padding-left:38px}.msg.me .bubble{max-width:86%}
-    .card-b{padding:12px}.card-h{padding:10px 12px}.row{font-size:11px}.tag{font-size:8.5px}.btns{gap:7px}.btn{font-size:11px;padding:9px}
-    .input-dock{padding:10px 12px calc(12px + env(safe-area-inset-bottom))}.quick-head{margin-bottom:7px}.composer-note{font-size:8.5px}.send-btn{min-width:52px;width:52px}.send-btn span:not(.spinner){display:none}
-    .composer input{font-size:16px}.chip-btn{font-size:10px}.toast{bottom:calc(18px + env(safe-area-inset-bottom))}
+    .chat{padding:20px 16px 14px}.welcome{padding-top:10px}.welcome h1{font-size:24px}
+    .msg{gap:8px;margin-bottom:16px}.avatar{width:27px;height:27px;border-radius:9px}.bubble{max-width:calc(100% - 35px);font-size:13px}.msg.me{padding-left:38px}.msg.me .bubble{max-width:86%}
+    .card-b{padding:12px}.card-h{padding:10px 12px}.row{font-size:12px}.tag{font-size:11px}.btns{gap:7px}.btn{font-size:12px;padding:9px}
+    .input-dock{padding:10px 12px calc(12px + env(safe-area-inset-bottom))}.quick-head{margin-bottom:7px}.composer-note{font-size:11px}.send-btn{min-width:52px;width:52px}.send-btn span:not(.spinner){display:none}
+    .composer input{font-size:17px}.chip-btn{font-size:11px}.toast{bottom:calc(18px + env(safe-area-inset-bottom))}
+  }
+  @media (max-width:560px), (min-width:921px) and (max-width:1050px){
+    .services{gap:10px;margin-top:20px}
+    .service{position:relative;align-items:flex-start;flex-direction:column;padding:13px;gap:9px}
+    .service-icon{height:31px;width:31px;border-radius:10px}
+    .service small{font-size:11px}
+    .service .arrow{position:absolute;right:12px;top:20px}
+  }
+  @media (max-width:355px){
+    .brand-sub{display:none}.header-actions .export-link{padding:0 7px}
+    .export-form{padding:14px}.export-presets button{font-size:11px}
+  }
+  @media (max-height:650px){
+    .app-shell{margin:0 auto;height:100dvh;border-radius:0}
+    .app-header,.insights-header{min-height:56px;padding:7px 14px}
+    .welcome{padding-top:0}
+    .eyebrow,.composer-note,.quick-head{display:none}
+    .service{padding:10px;gap:6px}
+    .input-dock{padding-top:6px;padding-bottom:calc(8px + env(safe-area-inset-bottom))}
+  }
+  @media (max-height:480px){
+    #quickServices{display:none}
+    .chat{padding-block:10px}
+    .task-bar{padding-bottom:0}
   }
   @media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important;scroll-behavior:auto!important}}
 </style>
@@ -244,6 +311,11 @@
   <symbol id="i-shield" viewBox="0 0 24 24"><path d="M12 3 4.5 6v5.5c0 4.7 3.1 7.8 7.5 9.5 4.4-1.7 7.5-4.8 7.5-9.5V6L12 3Z"/><path d="m8.8 12 2 2 4.5-4.5"/></symbol>
   <symbol id="i-spark" viewBox="0 0 24 24"><path d="m12 3 1.5 5.5L19 10l-5.5 1.5L12 17l-1.5-5.5L5 10l5.5-1.5L12 3Z"/><path d="m19 16 .6 2.4L22 19l-2.4.6L19 22l-.6-2.4L16 19l2.4-.6L19 16Z"/></symbol>
   <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+  <symbol id="i-download" viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 15v4a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4"/></symbol>
+  <symbol id="i-transfer" viewBox="0 0 24 24"><path d="M3 7h17l-4-4M21 17H4l4 4"/></symbol>
+  <symbol id="i-chart" viewBox="0 0 24 24"><path d="M4 19V9m6 10V5m6 14v-7M2 21h20M15 8l6-6m-5 0h5v5"/></symbol>
+  <symbol id="i-card" viewBox="0 0 24 24"><rect x="2" y="5" width="20" height="14" rx="3"/><path d="M2 10h20M6 15h4"/></symbol>
+  <symbol id="i-gift" viewBox="0 0 24 24"><path d="M4 12v9h16v-9M12 7v14M3 7h18v5H3zM12 7C11 1 5 1 6 5c.4 2 4 2 6 2s5.6 0 6-2c1-4-5-4-6 2Z"/></symbol>
   <symbol id="i-panel" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M14 4v16M7 9h3M7 13h3"/></symbol>
   <symbol id="i-send" viewBox="0 0 24 24"><path d="m21 3-8.5 18-2.2-7.3L3 11.5 21 3Z"/><path d="m10.3 13.7 4.2-4.2"/></symbol>
   <symbol id="i-check" viewBox="0 0 24 24"><path d="m5 12 4.2 4.2L19 6.5"/></symbol>
@@ -266,7 +338,8 @@
         <div><div class="brand-name">银枢 YinShu</div><div class="brand-sub">可信银行智能体 · 演示环境</div></div>
       </div>
       <div class="header-actions">
-        <div class="security-status"><span class="status-dot"></span>风控在线</div>
+        <div class="security-status"><span class="status-dot"></span>模拟数据</div>
+        <button class="export-link" id="openExport" type="button" aria-label="导出数据" aria-haspopup="dialog"><svg class="icon"><use href="#i-download"/></svg><span>导出<span class="export-full">数据</span></span></button>
         <button class="icon-btn" id="newSession" type="button" title="开始新会话" aria-label="开始新会话"><svg class="icon"><use href="#i-plus"/></svg></button>
         <button class="icon-btn mobile-trace" id="openTrace" type="button" title="查看执行轨迹" aria-label="查看执行轨迹"><svg class="icon"><use href="#i-panel"/></svg></button>
       </div>
@@ -275,13 +348,20 @@
     <main class="chat" id="chat" aria-live="polite" aria-busy="false"></main>
 
     <footer class="input-dock">
-      <div class="quick-head"><span>常用服务</span><span>点击即可体验</span></div>
-      <div class="chips" id="chips" aria-label="快捷指令"></div>
+      <div id="quickServices" hidden>
+        <div class="quick-head"><span>常用服务</span><span>点击发送示例</span></div>
+        <div class="chips" id="chips" aria-label="快捷指令"></div>
+      </div>
+      <div class="task-bar" id="taskBar" hidden>
+        <svg class="icon"><use href="#i-route"/></svg>
+        <span id="taskLabel" role="status"></span>
+        <button id="cancelTask" type="button">取消办理</button>
+      </div>
       <form class="composer" id="form" autocomplete="off">
         <div class="input-wrap"><label class="sr-only" for="q">输入要办理的银行业务</label><input id="q" maxlength="500" placeholder="说一句你要办的事…" enterkeyhint="send"></div>
         <button class="send-btn" id="send" type="submit" aria-label="发送消息"><svg class="icon"><use href="#i-send"/></svg><span>发送</span></button>
       </form>
-      <div class="composer-note"><svg class="icon"><use href="#i-lock"/></svg>资金操作由风险策略控制，关键步骤需你确认</div>
+      <div class="composer-note"><svg class="icon"><use href="#i-lock"/></svg>仅使用模拟账户，所有操作均为演示</div>
     </footer>
   </section>
 
@@ -303,6 +383,54 @@
   </aside>
 </div>
 <div class="drawer-overlay" id="drawerOverlay"></div>
+<dialog class="export-dialog" id="exportDialog" aria-labelledby="exportTitle">
+  <form class="export-form" id="exportForm">
+    <div class="export-head">
+      <svg class="icon" aria-hidden="true"><use href="#i-download"/></svg>
+      <h2 id="exportTitle">导出数据</h2>
+      <button type="button" class="icon-btn" id="closeExport" aria-label="关闭导出"><svg class="icon"><use href="#i-close"/></svg></button>
+    </div>
+    <fieldset id="exportFields">
+      <label for="exportKind" class="export-label">数据类型</label>
+      <div class="export-select">
+        <select id="exportKind" autofocus>
+          <option value="bills">收支账单</option>
+          <option value="transfers">转账记录</option>
+          <option value="anomalies">异常交易</option>
+          <option value="subscriptions">自动续费</option>
+          <option value="accounts">账户余额</option>
+          <option value="cards">银行卡清单</option>
+          <option value="holdings">理财持仓</option>
+          <option value="all">全部类型（7 类）</option>
+        </select>
+        <svg class="icon" aria-hidden="true"><use href="#i-chevron"/></svg>
+      </div>
+      <fieldset id="exportPeriod" aria-label="日期范围">
+        <div class="export-label">日期范围</div>
+        <div class="export-presets">
+          <button type="button" data-preset="month">本月</button>
+          <button type="button" data-preset="last">上月</button>
+          <button type="button" data-preset="quarter">近三个月</button>
+          <button type="button" data-preset="annual">近一年</button>
+          <button type="button" data-preset="year">今年</button>
+        </div>
+        <div class="export-dates">
+          <input id="exportFrom" type="date" required aria-label="开始日期">
+          <span>至</span>
+          <input id="exportTo" type="date" required aria-label="结束日期">
+        </div>
+      </fieldset>
+      <div class="export-label" id="formatLabel">文件格式</div>
+      <div class="export-formats" role="radiogroup" aria-labelledby="formatLabel">
+        <label><input type="radio" name="format" value="xlsx" checked>Excel <small>.xlsx</small></label>
+        <label><input type="radio" name="format" value="csv">CSV <small id="csvExt">.csv</small></label>
+      </div>
+      <p class="export-note" id="exportNote"></p>
+    </fieldset>
+    <div class="export-error" id="exportError" role="alert"></div>
+    <button type="submit" class="btn" id="downloadExport"><svg class="icon"><use href="#i-download"/></svg>下载文件</button>
+  </form>
+</dialog>
 <div class="toast" id="toast" role="status"><svg class="icon"><use href="#i-check-circle"/></svg><span id="toastText"></span></div>
 
 <script>
@@ -314,7 +442,10 @@ const sendBtn = document.getElementById('send');
 const verifyBtn = document.getElementById('verify');
 const insights = document.getElementById('insights');
 const overlay = document.getElementById('drawerOverlay');
-let sessionId = localStorage.getItem('ys_sid') || null;
+const cancelTask = document.getElementById('cancelTask');
+const taskBar = document.getElementById('taskBar');
+const quickServices = document.getElementById('quickServices');
+let sessionId = sessionStorage.getItem('ys_sid');
 let busy = false;
 let lastDebug = null;
 let lastState = null;
@@ -345,8 +476,7 @@ function getDeviceId() {
   return deviceId;
 }
 
-async function apiFetch(url, options = {}) {
-  const controller = new AbortController();
+async function apiFetch(url, { download = false, controller = new AbortController(), ...options } = {}) {
   const timer = setTimeout(() => controller.abort(), 20000);
   try {
     const response = await fetch(url, {
@@ -354,6 +484,12 @@ async function apiFetch(url, options = {}) {
       headers: { 'Content-Type':'application/json', 'X-Device-Id':getDeviceId(), ...(options.headers || {}) },
       signal: controller.signal
     });
+    if (response.ok && download) {
+      if (response.status === 204) return null;
+      const name = response.headers.get('Content-Disposition')?.match(/filename\*=UTF-8''([^;]+)/i);
+      if (!name) throw new Error('服务未返回下载文件，请稍后重试。');
+      return {blob:await response.blob(), name:decodeURIComponent(name[1]), count:response.headers.get('X-Export-Count')};
+    }
     const data = await response.json().catch(() => null);
     if (!response.ok) {
       const error = new Error(data?.error?.message || `服务返回异常（HTTP ${response.status}）`);
@@ -374,6 +510,132 @@ function friendlyError(error) {
   if (error.status === 429) return '操作过于频繁，请稍等片刻再试。';
   return error.message || '请求未完成，请稍后重试。';
 }
+
+const exportDialog = document.getElementById('exportDialog');
+const exportForm = document.getElementById('exportForm');
+const exportKind = document.getElementById('exportKind');
+const exportPeriod = document.getElementById('exportPeriod');
+const exportFrom = document.getElementById('exportFrom');
+const exportTo = document.getElementById('exportTo');
+const exportError = document.getElementById('exportError');
+const downloadBtn = document.getElementById('downloadExport');
+const exportTypes = {
+  all: {match:/全部(类型|数据|资料)|所有(类型|数据|资料)/, note:'日期仅筛选账单、异常交易和转账，其余按当前状态导出。'},
+  anomalies: {label:'导出异常交易', match:/异常|可疑/, note:'默认账户在所选日期内的全部异常交易及判定原因。'},
+  transfers: {label:'导出转账记录', match:/转账|汇款/, note:'按创建日期导出即时和定时转账，包含执行状态与备注。'},
+  bills: {label:'导出账单', match:/账单|流水|收支|消费/, note:'包含默认账户的收入、支出和退款。'},
+  subscriptions: {label:'导出自动续费', match:/订阅|续费|代扣/, note:'当前生效的自动续费，包含扣款周期和年化成本。'},
+  accounts: {label:'导出账户余额', match:/余额|账户/, note:'名下各账户的当前余额，仅显示账户尾号。'},
+  cards: {label:'导出银行卡清单', match:/银行卡|卡片/, note:'名下银行卡的尾号、日交易限额和当前状态。'},
+  holdings: {label:'导出理财持仓', match:/持仓|理财/, note:'当前持有的理财产品、持有金额、业绩比较基准与申购时间。'}
+};
+const cardExports = {bill:'bills', anomaly:'anomalies', balance:'accounts', cards:'cards', subs:'subscriptions'};
+let exportRequest;
+
+function exportButton(c) {
+  const kind = c?.export || cardExports[c?.type];
+  if (!kind) return '';
+  return `<button type="button" class="export-link" data-export="${esc(kind)}" data-from="${esc(c.period?.from)}" data-to="${esc(c.period?.to)}" aria-haspopup="dialog">${icon('download')}${exportTypes[kind].label}</button>`;
+}
+
+// 使用本地自然日，避免 UTC 换算让日期提前一天。
+function exportDates(preset) {
+  const now = new Date(), y = now.getFullYear(), m = now.getMonth(), d = now.getDate();
+  const iso = date => [date.getFullYear(),date.getMonth()+1,date.getDate()].map(n => String(n).padStart(2,'0')).join('-');
+  const offset = days => new Date(y, m, d - days);
+  const weekday = (now.getDay()+6)%7;
+  const ranges = {
+    month:[new Date(y,m,1), now], last:[new Date(y,m-1,1), new Date(y,m,0)],
+    quarter:[offset(90), now], half:[offset(182), now], year:[new Date(y,0,1), now],
+    week:[offset(weekday+7), offset(weekday+1)], annual:[offset(364), now]
+  };
+  return ranges[preset].map(iso);
+}
+
+function updateExport() {
+  const kind = exportKind.value;
+  const dated = ['bills','anomalies','transfers','all'].includes(kind);
+  exportPeriod.hidden = exportPeriod.disabled = !dated;
+  exportPeriod.querySelectorAll('[data-preset]').forEach(button => {
+    const [from,to] = exportDates(button.dataset.preset);
+    button.setAttribute('aria-pressed', String(from === exportFrom.value && to === exportTo.value));
+  });
+  const excel = exportForm.elements.format.value === 'xlsx';
+  document.getElementById('csvExt').textContent = kind === 'all' ? '.zip' : '.csv';
+  let extra = kind === 'bills' && excel ? '有支出时附分类汇总。' : '';
+  if (kind === 'all') extra = excel ? '各类数据分表保存。' : '7 个 CSV 文件将打包为 ZIP。';
+  document.getElementById('exportNote').textContent = exportTypes[kind].note + extra;
+  exportError.textContent = '';
+}
+function openExport(kind = 'bills', dates = exportDates('month'), format = 'xlsx') {
+  exportKind.value = kind;
+  [exportFrom.value, exportTo.value] = dates;
+  exportForm.elements.format.value = format;
+  updateExport();
+  exportDialog.showModal();
+}
+
+function exportCommand(text) {
+  const previous = chat.querySelector('.msg.agent:last-child [data-export]');
+  const kind = Object.keys(exportTypes).find(k => exportTypes[k].match.test(text)) || previous?.dataset.export || 'bills';
+  const preset = [[/上个?月/,'last'], [/上个?周/,'week'], [/(三|3)个月/,'quarter'], [/半年/,'half'],
+                  [/近(一|1)年/,'annual'], [/今年|年度|本年|全年/,'year'], [/本月|这个?月/,'month']]
+    .find(([pattern]) => pattern.test(text));
+  let dates;
+  if (preset) dates = exportDates(preset[1]);
+  else if (previous?.dataset.from && previous.dataset.export === kind) dates = [previous.dataset.from, previous.dataset.to];
+  openExport(kind, dates, /csv/i.test(text) ? 'csv' : 'xlsx');
+}
+
+document.getElementById('openExport').addEventListener('click', () => openExport());
+document.getElementById('closeExport').addEventListener('click', () => exportDialog.close());
+exportDialog.addEventListener('close', () => exportRequest?.abort());
+exportForm.addEventListener('input', updateExport);
+exportPeriod.addEventListener('click', e => {
+  if (!e.target.dataset.preset) return;
+  [exportFrom.value, exportTo.value] = exportDates(e.target.dataset.preset);
+  updateExport();
+});
+exportForm.addEventListener('submit', async e => {
+  e.preventDefault();
+  if (exportRequest) return;
+  const params = new URLSearchParams({format:exportForm.elements.format.value});
+  if (!exportPeriod.hidden) {
+    if (exportFrom.value > exportTo.value) {
+      exportError.textContent = '开始日期不能晚于结束日期。';
+      exportFrom.focus();
+      return;
+    }
+    params.set('from', exportFrom.value);
+    params.set('to', exportTo.value);
+  }
+  exportRequest = new AbortController();
+  exportError.textContent = '';
+  document.getElementById('exportFields').disabled = downloadBtn.disabled = true;
+  downloadBtn.innerHTML = '<span class="spinner"></span>正在生成文件';
+  try {
+    const file = await apiFetch(`/api/export/${exportKind.value}?${params}`, {download:true, controller:exportRequest});
+    if (!file) {
+      exportError.textContent = exportPeriod.hidden ? '当前没有可导出的记录。' : '这段时间没有记录，请调整日期范围。';
+      return;
+    }
+    const link = document.createElement('a');
+    link.href = URL.createObjectURL(file.blob);
+    link.download = file.name;
+    document.body.append(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(link.href), 30000);
+    exportDialog.close();
+    toast(`已开始下载${exportKind.selectedOptions[0].text}，共 ${file.count} 条`);
+  } catch (error) {
+    if (exportDialog.open) exportError.textContent = friendlyError(error);
+  } finally {
+    exportRequest = null;
+    document.getElementById('exportFields').disabled = downloadBtn.disabled = false;
+    downloadBtn.innerHTML = icon('download') + '下载文件';
+  }
+});
 
 const CHIPS = [
   '给我妈转500，备注生活费',
@@ -405,19 +667,30 @@ function addMsg(role, html, meta = '') {
   return wrap;
 }
 
+const SERVICES = [
+  ['receipt', '账单分析', '这个月钱都花哪了'],
+  ['transfer', '智能转账', '给李慧转2000'],
+  ['card', '卡片管理', '我有几张卡'],
+  ['refresh', '订阅管理', '有哪些自动续费'],
+  ['chart', '理财对比', '有什么稳健理财'],
+  ['gift', '生日安排', '下周三我妈生日'],
+];
+
 function renderWelcome() {
   chat.innerHTML = `<section class="welcome">
-    <div class="welcome-icon">${icon('spark')}</div>
-    <div class="eyebrow">YINSHU ASSISTANT</div>
+    <div class="eyebrow">${icon('spark')}银枢智能助手</div>
     <h1>今天想办什么？</h1>
-    <p>我是银枢，可以替你查账单、管卡片、办转账。你只管说目标，我会先查清事实、判断风险，再把关键选择交给你。</p>
-    <div class="trust-list">
-      <span class="trust-item">${icon('check-circle')}先查后办</span>
-      <span class="trust-item">${icon('shield')}风险分级</span>
-      <span class="trust-item">${icon('route')}全程留痕</span>
+    <p>点击示例开始体验，或直接在下方输入你的需求。</p>
+    <div class="services">
+      ${SERVICES.map(([symbol, title, query]) => `
+        <button class="service" type="button" data-send="${esc(query)}">
+          <span class="service-icon">${icon(symbol)}</span>
+          <span><strong>${esc(title)}</strong><small>${esc(query)}</small></span>
+          ${icon('chevron', 'arrow')}
+        </button>`).join('')}
     </div>
   </section>`;
-  input.focus({ preventScroll:true });
+  if (matchMedia('(pointer:fine)').matches) input.focus({ preventScroll:true });
 }
 
 function rowsHTML(rows = []) {
@@ -486,7 +759,7 @@ function continuationHTML(d) {
 }
 
 function markActionsStale() {
-  chat.querySelectorAll('[data-send]').forEach(button => {
+  chat.querySelectorAll('[data-send]:not([data-stale]), [data-retry]:not([data-stale])').forEach(button => {
     button.dataset.stale = 'true';
     button.disabled = true;
   });
@@ -496,41 +769,57 @@ function setBusy(value) {
   busy = value;
   chat.setAttribute('aria-busy', String(value));
   sendBtn.disabled = value;
+  cancelTask.disabled = value;
   document.getElementById('newSession').disabled = value;
   sendBtn.innerHTML = value ? '<span class="spinner"></span><span>处理中</span>' : `${icon('send')}<span>发送</span>`;
   document.querySelectorAll('.chip-btn').forEach(button => button.disabled = value);
-  chat.querySelectorAll('[data-send]').forEach(button => button.disabled = value || button.dataset.stale === 'true');
+  chat.querySelectorAll('[data-send]:not([data-stale]), [data-retry]:not([data-stale])').forEach(button => button.disabled = value);
 }
 
 async function send(text, { retryTarget = null } = {}) {
   const value = String(text || '').trim();
   if (!value) return;
+  if (/导出|下载/.test(value)) { exportCommand(value); return; }
   if (busy) { toast('上一条指令正在处理，请稍候'); return; }
+  chat.querySelector('.welcome')?.remove();
   setBusy(true);
   if (!retryTarget) addMsg('me', esc(value));
   markActionsStale();
-  const target = retryTarget || addMsg('agent', `<div class="typing"><i></i><i></i><i></i><span class="typing-label">正在理解并检查风险</span></div>`);
+  const target = retryTarget || addMsg('agent', '');
   target.dataset.retry = value;
+  target.dataset.requestKey ||= crypto.getRandomValues(new Uint32Array(4)).join('-');
   target.querySelector('.bubble').innerHTML = `<div class="typing"><i></i><i></i><i></i><span class="typing-label">正在理解并检查风险</span></div>`;
   try {
-    const d = await apiFetch('/api/chat', { method:'POST', body:JSON.stringify({ session_id:sessionId, text:value }) });
+    const d = await apiFetch('/api/chat', {
+      method:'POST', headers:{'X-Idempotency-Key':target.dataset.requestKey},
+      body:JSON.stringify({ session_id:sessionId, text:value })
+    });
     if (!d.session_id) throw new Error('响应缺少会话标识，请重试');
     sessionId = d.session_id;
-    localStorage.setItem('ys_sid', sessionId);
+    sessionStorage.setItem('ys_sid', sessionId);
     const plan = d.debug?.plan?.length ? {
       type:'plan', title:'执行计划（DAG）',
       steps:d.debug.plan.map(s => ({ label:s.label, tool:s.tool, gated:!!s.gated })),
-      tier:d.debug.decision?.tier || '-', risk:d.debug.decision?.risk ?? '-'
+      tier:d.card?.type === 'receipt' || d.card?.type === 'confirm' ? '-' : d.debug.decision?.tier || '-',
+      risk:d.debug.decision?.risk ?? '-'
     } : null;
-    target.querySelector('.bubble').innerHTML = `<div class="reply">${esc(d.reply)}</div>${cardHTML(plan)}${cardHTML(d.card)}${continuationHTML(d)}<div class="meta"><span>trace ${esc((d.trace_id || '').slice(0,12))}</span><span>${esc(d.debug?.latency_ms ?? '-')} ms</span><span>${esc(d.debug?.intent_label || d.debug?.intent || '')}</span></div>`;
+    target.querySelector('.bubble').innerHTML = `<div class="reply">${esc(d.reply)}</div>${cardHTML(plan)}${cardHTML(d.card)}${exportButton(d.card)}${continuationHTML(d)}<div class="meta"><span>trace ${esc((d.trace_id || '').slice(0,12))}</span><span>${esc(d.debug?.latency_ms ?? '-')} ms</span><span>${esc(d.debug?.intent_label || d.debug?.intent || '')}</span></div>`;
     delete target.dataset.retry;
+    delete target.dataset.requestKey;
     lastDebug = d.debug || {};
     lastRaw = lastDebug;
     lastState = d.state;
     lastAudit = null;
     updateInputHint(d.state);
+    if (d.state === 'IDLE') {
+      sessionStorage.removeItem('ys_pending');
+    } else {
+      const {state, reply, card} = d;
+      sessionStorage.setItem('ys_pending', JSON.stringify({state, reply, card, label:lastDebug.intent_label}));
+    }
     renderInsights();
-    scrollChat('auto');
+    dbg.scrollTop = 0;
+    return d;
   } catch (error) {
     target.querySelector('.bubble').innerHTML = `<div class="error-box">${icon('alert')}<div><div class="error-title">这次请求没有完成</div><div class="error-text">${esc(friendlyError(error))}</div></div><button class="btn" type="button" data-retry>重试</button></div>`;
   } finally {
@@ -540,24 +829,36 @@ async function send(text, { retryTarget = null } = {}) {
 }
 
 chat.addEventListener('click', e => {
+  const download = e.target.closest('[data-export]');
+  if (download) {
+    const {export:kind, from, to} = download.dataset;
+    openExport(kind, from ? [from, to] : undefined);
+    return;
+  }
   const action = e.target.closest('[data-send]');
   if (action && !action.disabled) { send(action.dataset.send); return; }
   const retry = e.target.closest('[data-retry]');
-  if (retry) {
+  if (retry && !retry.disabled) {
     const message = retry.closest('.msg');
     if (message?.dataset.retry) send(message.dataset.retry, { retryTarget:message });
   }
 });
 
 function updateInputHint(state) {
+  const pending = ['CHOOSE','CLARIFY','AWAIT_CONFIRM'].includes(state);
+  taskBar.hidden = !pending;
+  cancelTask.hidden = state === 'AWAIT_CONFIRM';
+  quickServices.hidden = pending || !lastState;
+  document.getElementById('taskLabel').textContent = [lastDebug?.intent_label, STATE_LABELS[state]].filter(Boolean).join(' · ');
   const hints = {
-    CHOOSE:'点击上方选项，或输入「第1个」',
-    AWAIT_CONFIRM:'使用上方按钮，或输入「确认 / 取消」',
+    CHOOSE:'点击选项或回复序号',
+    AWAIT_CONFIRM:'输入「确认」或「取消」',
     CLARIFY:'补充缺失信息，我会接着办理',
     IDLE:'说一句你要办的事…'
   };
   input.placeholder = hints[state] || hints.IDLE;
 }
+cancelTask.addEventListener('click', () => send('取消'));
 
 function renderInsights() {
   document.querySelectorAll('[data-view]').forEach(tab => tab.setAttribute('aria-selected', String(tab.dataset.view === debugView)));
@@ -572,20 +873,26 @@ function renderInsights() {
   const decision = lastDebug.decision || {};
   const plan = lastDebug.plan || [];
   const tier = decision.tier || '-';
-  const risk = decision.risk ?? 0;
+  const risk = decision.risk;
+  const status = lastDebug.cancelled || lastDebug.negation ? '已取消'
+    : lastDebug.expired ? '已超时'
+    : lastDebug.blocked || tier === 'DENY' ? '已拦截'
+    : tier === 'HANDOFF' ? '人工复核'
+    : lastDebug.error || lastDebug.business_error || lastDebug.not_found ? '未完成'
+    : STATE_LABELS[lastState] || '已响应';
   const reasons = decision.reasons || [];
   const audit = lastDebug.audit || {};
-  dbg.innerHTML = `<div class="trace-hero"><div><div class="trace-label">CURRENT INTENT</div><div class="trace-intent">${esc(lastDebug.intent_label || lastDebug.intent || '未识别意图')}</div></div><span class="state-pill">${esc(STATE_LABELS[lastState] || lastState || '已响应')}</span></div>
+  dbg.innerHTML = `<div class="trace-hero"><div><div class="trace-label">当前业务</div><div class="trace-intent">${esc(lastDebug.intent_label || lastDebug.intent || '未识别意图')}</div></div><span class="state-pill">${esc(status)}</span></div>
     <section class="debug-card"><div class="metric-grid">
       <div class="metric"><div class="metric-label">识别置信度</div><div class="metric-value">${lastDebug.confidence == null ? '—' : esc(Math.round(Number(lastDebug.confidence) * 100)) + '%'}</div></div>
       <div class="metric"><div class="metric-label">执行步骤</div><div class="metric-value">${plan.length} 步</div></div>
       <div class="metric"><div class="metric-label">响应耗时</div><div class="metric-value">${esc(lastDebug.latency_ms ?? '—')} ms</div></div>
     </div></section>
-    <section class="debug-card"><div class="debug-card-h"><span>${icon('shield')}风险决策</span><span class="tag ${tier === 'AUTO' ? 'auto' : tier === 'CONFIRM' ? 'confirm' : 'danger'}">${esc(TIER_LABELS[tier] || tier)}</span></div>
+    ${risk != null ? `<section class="debug-card"><div class="debug-card-h"><span>${icon('shield')}风险决策</span><span class="tag ${tier === 'AUTO' ? 'auto' : tier === 'CONFIRM' ? 'confirm' : 'danger'}">${esc(tier === 'CONFIRM' && lastState === 'IDLE' && !lastDebug.error ? '已确认' : TIER_LABELS[tier] || tier)}</span></div>
       <div class="decision-top"><div class="risk-score">${esc(risk)}</div><div class="risk-copy"><strong>风险评分 / 100</strong>策略引擎实时计算</div></div>
       <div class="risk-track"><div class="risk-fill" style="width:${clamp(risk)}%"></div></div>
       ${reasons.length ? `<ul class="decision-reasons">${reasons.map(r => `<li>${esc(r)}</li>`).join('')}</ul>` : '<div class="audit-line">本次无额外风险提示</div>'}
-    </section>
+    </section>` : ''}
     <section class="debug-card"><div class="debug-card-h"><span>${icon('route')}执行计划</span><span>${plan.length} STEPS</span></div>
       ${plan.length ? plan.map((s,i) => `<div class="debug-step"><div class="num">${i + 1}</div><div><div class="debug-step-name">${esc(s.label)}</div><div class="debug-step-tool">${esc(s.tool)}</div></div></div>`).join('') : '<div class="audit-line">本次请求未进入执行阶段</div>'}
     </section>
@@ -632,10 +939,12 @@ verifyBtn.addEventListener('click', async () => {
   }
 });
 
-document.getElementById('newSession').addEventListener('click', () => {
+document.getElementById('newSession').addEventListener('click', async () => {
   if (busy) return;
+  if (!taskBar.hidden && !(await send('取消'))) return;
   sessionId = null;
-  localStorage.removeItem('ys_sid');
+  sessionStorage.removeItem('ys_sid');
+  sessionStorage.removeItem('ys_pending');
   lastDebug = lastRaw = lastState = lastAudit = null;
   debugView = 'overview';
   updateInputHint('IDLE');
@@ -651,21 +960,33 @@ function syncTraceA11y() {
   else insights.removeAttribute('aria-hidden');
 }
 function openTrace() { appShell.classList.add('drawer-open'); syncTraceA11y(); document.getElementById('closeTrace').focus(); }
-function closeTrace() { appShell.classList.remove('drawer-open'); syncTraceA11y(); }
+function closeTrace() {
+  if (appShell.classList.contains('drawer-open')) document.getElementById('openTrace').focus();
+  appShell.classList.remove('drawer-open');
+  syncTraceA11y();
+}
 document.getElementById('openTrace').addEventListener('click', openTrace);
 document.getElementById('closeTrace').addEventListener('click', closeTrace);
 overlay.addEventListener('click', closeTrace);
 document.addEventListener('keydown', e => { if (e.key === 'Escape') closeTrace(); });
 window.addEventListener('resize', syncTraceA11y);
 
-renderWelcome();
+const pendingTask = JSON.parse(sessionStorage.getItem('ys_pending') || 'null');
+if (pendingTask && sessionId) {
+  lastState = pendingTask.state;
+  lastDebug = {intent_label:pendingTask.label, state:lastState};
+  addMsg('agent', `<div class="reply">${esc(pendingTask.reply)}</div>${cardHTML(pendingTask.card)}${continuationHTML(pendingTask)}`, '已恢复上次待办，提交时会重新核对');
+  updateInputHint(lastState);
+} else {
+  renderWelcome();
+}
 renderInsights();
 syncTraceA11y();
 
 // 演示/截图用：?m=给我妈转500&m=这个月钱都花哪了 会自动依次执行
 (() => {
   const msgs = [...new URLSearchParams(location.search).getAll('m'), ...new URLSearchParams(location.hash.replace(/^#/,'')).getAll('m')];
-  if (!msgs.length) return;
+  if (!msgs.length || performance.getEntriesByType('navigation')[0]?.type === 'reload') return;
   (async () => {
     for (const message of msgs) {
       await new Promise(resolve => setTimeout(resolve,700));

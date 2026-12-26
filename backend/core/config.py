@@ -22,10 +22,10 @@ POLICY_FILE = Path(os.getenv("YINSHU_POLICY_FILE") or (ROOT / "config" / "policy
 ENV = os.getenv("YINSHU_ENV", "demo").strip().lower()
 IS_PROD = ENV == "prod"
 
-BANK_BASE = os.getenv("YINSHU_BANK_BASE", "http://127.0.0.1:8010")
 BACKEND_HOST = os.getenv("YINSHU_HOST", "127.0.0.1")
 BACKEND_PORT = int(os.getenv("YINSHU_PORT", "8000"))
 BANK_PORT = int(os.getenv("YINSHU_BANK_PORT", "8010"))
+BANK_BASE = os.getenv("YINSHU_BANK_BASE", f"http://127.0.0.1:{BANK_PORT}")
 WORKERS = int(os.getenv("YINSHU_WORKERS", "1"))
 
 # 会话存储：sqlite（默认，重启不丢）/ memory（测试用）

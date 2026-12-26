@@ -87,14 +87,20 @@ def parse_amount(text: str, masked: str | None = None) -> Decimal | None:
 
 # ---------------- 人数（AA 用） ----------------
 
+PEOPLE = re.compile(r"(?<!\d)(\d{1,2}|[一二两三四五六七八九十]{1,3})\s*(?:个)?人")
+
+
 def parse_people(text: str) -> int | None:
-    m = re.search(r"(\d{1,2})\s*(?:个)?人", text)
-    if m:
-        return int(m.group(1))
-    m = re.search(r"([一二两三四五六七八九十])\s*(?:个)?人", text)
-    if m:
-        return cn2num(m.group(1))
-    return None
+    m = PEOPLE.search(text)
+    if not m:
+        return None
+    count = m.group(1)
+    return int(count) if count.isdigit() else cn2num(count)
+
+
+def parse_aa_total(text: str) -> Decimal | None:
+    """先去掉人数，避免「4个人AA」里的人数被当作总额。"""
+    return parse_amount(PEOPLE.sub(" ", text))
 
 
 # ---------------- 时间 ----------------

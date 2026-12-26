@@ -327,7 +327,7 @@ def schedule_transfer(payload: dict = Body(...), idempotency_key: str | None = H
 
 @app.post("/v1/transfers/collect")
 def collect_aa(payload: dict = Body(...), idempotency_key: str | None = Header(default=None)):
-    """AA 收款：总价 / 人数，向上取整到分，差额计入最后一人。"""
+    """按分均摊，余下的每一分分给不同的人。"""
     total = D(payload["total"])
     people = int(payload["people"])
     if people < 2:
@@ -335,10 +335,9 @@ def collect_aa(payload: dict = Body(...), idempotency_key: str | None = Header(d
     if total <= 0:
         raise HTTPException(400, {"code": "INVALID_AMOUNT", "message": "金额必须大于 0"})
 
-    per = (total / people).quantize(Decimal("0.01"))
-    remainder = total - per * people
-    shares = [mq(per)] * people
-    shares[-1] = mq(per + remainder)
+    cents, extra = divmod(int(D(mq(total)) * 100), people)
+    per = Decimal(cents) / 100
+    shares = [mq(per + Decimal("0.01"))] * extra + [mq(per)] * (people - extra)
     req_id = f"AA{datetime.now().strftime('%Y%m%d%H%M%S')}{uuid.uuid4().hex[:4]}"
     return {
         "request_id": req_id,
@@ -352,10 +351,18 @@ def collect_aa(payload: dict = Body(...), idempotency_key: str | None = Header(d
 
 
 @app.get("/v1/transfers")
-def list_transfers(limit: int = 10):
-    rows = _conn.execute(
-        "SELECT t.*, p.name AS payee_name FROM transfers t LEFT JOIN payees p ON p.id=t.payee_id"
-        " WHERE t.user_id=? ORDER BY t.id DESC LIMIT ?", (uid(), limit)).fetchall()
+def list_transfers(limit: int = 10, date_from: str | None = Query(None, alias="from"),
+                   date_to: str | None = Query(None, alias="to")):
+    sql = ("SELECT t.*, p.name AS payee_name FROM transfers t LEFT JOIN payees p ON p.id=t.payee_id"
+           " WHERE t.user_id=?")
+    args: list[Any] = [uid()]
+    if date_from:
+        sql += " AND substr(t.created_at,1,10)>=?"
+        args.append(date_from)
+    if date_to:
+        sql += " AND substr(t.created_at,1,10)<=?"
+        args.append(date_to)
+    rows = _conn.execute(sql + " ORDER BY t.created_at DESC, t.id DESC LIMIT ?", (*args, limit)).fetchall()
     return {"transfers": [_row2dict(r) for r in rows]}
 
 
@@ -434,7 +441,7 @@ def bill_transactions(date_from: str = Query(..., alias="from"), date_to: str = 
     if category:
         sql += " AND category=?"
         args.append(category)
-    sql += " ORDER BY ts DESC LIMIT ?"
+    sql += " ORDER BY ts DESC, id DESC LIMIT ?"
     args.append(limit)
     rows = _conn.execute(sql, args).fetchall()
     return {"transactions": [_row2dict(r) for r in rows]}
@@ -770,10 +777,10 @@ def create_hold(payload: dict = Body(...), idempotency_key: str | None = Header(
 @app.post("/v1/holds/{hold_id}/release")
 def release_hold(hold_id: int, idempotency_key: str | None = Header(default=None)):
     _own("holds", hold_id, uid(), "资金锁定")
-    _conn.execute("UPDATE holds SET status='released' WHERE id=?", (hold_id,))
+    _conn.execute("UPDATE holds SET status='released' WHERE id=? AND status='held'", (hold_id,))
     _conn.commit()
     r = _conn.execute("SELECT * FROM holds WHERE id=?", (hold_id,)).fetchone()
-    return {"hold_id": hold_id, "status": "released", "amount": r["amount"] if r else "0.00"}
+    return {"hold_id": hold_id, "status": r["status"], "amount": r["amount"]}
 
 
 GIFTS = [
@@ -796,11 +803,17 @@ def gift_order(payload: dict = Body(...), idempotency_key: str | None = Header(d
     g = next((x for x in GIFTS if x["gift_id"] == payload["gift_id"]), None)
     if not g:
         raise HTTPException(404, {"code": "GIFT_NOT_FOUND", "message": "商品不存在"})
-    cur = _conn.execute(
-        "INSERT INTO gift_orders(user_id,gift_id,name,amount,status,created_at)"
-        " VALUES(?,?,?,?,?,?)",
-        (uid(), g["gift_id"], g["name"], g["amount"], "created", _now()))
-    _conn.commit()
+    with _conn:
+        if hold_id := payload.get("hold_id"):
+            _own("holds", hold_id, uid(), "专项预算")
+            settled = _conn.execute("UPDATE holds SET status='settled' WHERE id=? AND status='held'",
+                                    (hold_id,))
+            if not settled.rowcount:
+                raise HTTPException(409, {"code": "HOLD_CLOSED", "message": "专项预算已失效，请重新发起。"})
+        cur = _conn.execute(
+            "INSERT INTO gift_orders(user_id,gift_id,name,amount,status,created_at)"
+            " VALUES(?,?,?,?,?,?)",
+            (uid(), g["gift_id"], g["name"], g["amount"], "created", _now()))
     return {"order_id": cur.lastrowid, "gift_id": g["gift_id"], "name": g["name"],
             "amount": g["amount"], "vendor": g["vendor"], "status": "created",
             "deliver_at": payload.get("deliver_at")}

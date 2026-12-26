@@ -96,6 +96,7 @@ def main() -> int:
     try:
         import fastapi  # noqa: F401
         import httpx    # noqa: F401
+        import openpyxl  # noqa: F401
         import uvicorn  # noqa: F401
     except ImportError:
         say("依赖缺失，请先执行：pip install -r requirements.txt")

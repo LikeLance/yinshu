@@ -7,10 +7,15 @@ from __future__ import annotations
 
 import time
 from decimal import Decimal
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
+from backend.nlu.intent import INTENT_LABEL
 from backend.planner import executor
 from backend.security import audit, guard, injection
+from backend.tools import registry
+
+if TYPE_CHECKING:
+    from backend.session import fsm
 
 
 def jsonable(o: Any) -> Any:
@@ -89,6 +94,10 @@ def build_response(s: fsm.Session, trace: str, reply: str, card: dict | None, de
     chain = audit.append(trace, "response", {"reply": reply[:80]}, "ok")
     # 补齐三件套，保证任何返回路径的 debug 结构一致——集成方不用按分支猜字段
     d = {"guard_violations": [], "plan": [], "state": s.state, **debug}
+    if d.get("intent"):
+        d["intent_label"] = INTENT_LABEL.get(d["intent"])
+    for step in d["plan"]:
+        step["gated"] = registry.get(step["tool"]).is_gated
     return jsonable({"session_id": s.sid, "trace_id": trace, "state": s.state,
                       "reply": reply, "card": card,
                       "debug": {**d, "audit": chain,
